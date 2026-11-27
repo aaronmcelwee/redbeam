@@ -40,6 +40,11 @@ const isWordChar = (c: string | undefined): boolean => c !== undefined && /[\p{L
  * of them froze the window. Matches come in text order and so do the runs,
  * so one cursor walks the runs alongside.
  */
+/** Every dash, hyphen and minus sign as '-', one character for one. */
+export function foldDashes(s: string): string {
+  return s.replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D\u00AD]/g, '-')
+}
+
 export function findInPageText(
   page: { text: string; runs: readonly TextRun[] },
   query: string,
@@ -50,11 +55,14 @@ export function findInPageText(
   const fold = opts.caseSensitive !== true
   // Lower-casing can change a string's length outside ASCII, which would
   // throw every run offset off. Fold only when it is length-preserving.
-  const hay0 = fold ? page.text.toLowerCase() : page.text
-  const needle0 = fold ? q.toLowerCase() : q
+  // Dashes of every kind read as '-', so "SC-1" finds "SC‑1" (U+2011) and
+  // "SC–1" as drawn. One character for one, so offsets still line up.
+  const text = foldDashes(page.text)
+  const hay0 = fold ? text.toLowerCase() : text
+  const needle0 = fold ? foldDashes(q).toLowerCase() : foldDashes(q)
   const safe = hay0.length === page.text.length && needle0.length === q.length
-  const hay = safe ? hay0 : page.text
-  const needle = safe ? needle0 : q
+  const hay = safe ? hay0 : text
+  const needle = safe ? needle0 : foldDashes(q)
   const limit = opts.limit ?? 500
   let skip = Math.max(0, opts.skip ?? 0)
   const out: TextMatch[] = []
