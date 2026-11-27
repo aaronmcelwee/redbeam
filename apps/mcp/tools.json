@@ -863,7 +863,7 @@
     },
     {
       "name": "redbeam_export",
-      "description": "Produce the takeoff package. `tsv` is the pricing sheet and `report` is the branded self-contained HTML; both come back as TEXT in the reply rather than as a saved file, because the buttons hand a blob to the browser's downloader and put it somewhere an agent can neither read nor choose — write the string yourself if you want a file. `marked-pdf` is the exception: it writes the OPEN drawing with its markups on it to the `path` you give, reports only whether it was written, and covers one document, not the project. Needs a window. The ESTIMATE exports — `csv`, `estimate-tsv` and `pdf` — cover one round: every scope with its measured quantity and its components. csv and estimate-tsv return content; pdf renders the branded document with a picture of every sheet that carries takeoff and writes it to the `path` you give. marked-pdf and pdf NEED `path`: REDBEAM never puts a Save dialog in front of the person on an agent's behalf. With `path`, any format is written to that file instead (its folder must exist; nothing is replaced unless overwrite, never a PDF). pieces-csv is the piece list of every run product.",
+      "description": "Produce the takeoff package. `tsv` is the pricing sheet and `report` is the branded self-contained HTML; both come back as TEXT in the reply rather than as a saved file, because the buttons hand a blob to the browser's downloader and put it somewhere an agent can neither read nor choose — write the string yourself if you want a file. `marked-pdf` is the exception: it writes the OPEN drawing with its markups on it to the `path` you give, reports only whether it was written, and covers one document, not the project. Needs a window. The ESTIMATE exports — `csv`, `estimate-tsv` and `pdf` — cover one round: every scope with its measured quantity and its components. csv and estimate-tsv return content; pdf renders the branded document with a picture of every sheet that carries takeoff and writes it to the `path` you give. marked-pdf and pdf NEED `path`: REDBEAM never puts a Save dialog in front of the person on an agent's behalf. With `path`, any format is written to that file instead (missing folders are made; nothing is replaced unless overwrite, never a PDF). pieces-csv is the piece list of every run product.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -886,7 +886,7 @@
           },
           "path": {
             "type": "string",
-            "description": "For export: an absolute path to write the file to, e.g. C:\\\\Users\\\\me\\\\Desktop\\\\takeoff.csv. Its folder must exist. Without it, text formats come back in the reply."
+            "description": "For export: an absolute path to write the file to, e.g. C:\\\\Users\\\\me\\\\Desktop\\\\takeoff.csv. Missing folders are made. Without it, text formats come back in the reply."
           },
           "overwrite": {
             "type": "boolean",
@@ -2575,7 +2575,7 @@
         "properties": {
           "path": {
             "type": "string",
-            "description": "For export: an absolute path to write the file to, e.g. C:\\\\Users\\\\me\\\\Desktop\\\\takeoff.csv. Its folder must exist. Without it, text formats come back in the reply. For import_scopes: the PDF to read scopes from. For close_tab: the tab to close (default: the one showing)."
+            "description": "For export: an absolute path to write the file to, e.g. C:\\\\Users\\\\me\\\\Desktop\\\\takeoff.csv. Missing folders are made. Without it, text formats come back in the reply. For import_scopes: the PDF to read scopes from. For close_tab: the tab to close (default: the one showing)."
           },
           "withMarkups": {
             "type": "boolean",
@@ -2706,7 +2706,7 @@
         "properties": {
           "path": {
             "type": "string",
-            "description": "For export: an absolute path to write the file to, e.g. C:\\\\Users\\\\me\\\\Desktop\\\\takeoff.csv. Its folder must exist. Without it, text formats come back in the reply. For import_scopes: the PDF to read scopes from. For close_tab: the tab to close (default: the one showing)."
+            "description": "For export: an absolute path to write the file to, e.g. C:\\\\Users\\\\me\\\\Desktop\\\\takeoff.csv. Missing folders are made. Without it, text formats come back in the reply. For import_scopes: the PDF to read scopes from. For close_tab: the tab to close (default: the one showing)."
           },
           "file": {
             "type": "string",
@@ -3569,7 +3569,7 @@
           },
           "path": {
             "type": "string",
-            "description": "For export: an absolute path to write the file to, e.g. C:\\\\Users\\\\me\\\\Desktop\\\\takeoff.csv. Its folder must exist. Without it, text formats come back in the reply. For import_scopes: the PDF to read scopes from. For close_tab: the tab to close (default: the one showing)."
+            "description": "For export: an absolute path to write the file to, e.g. C:\\\\Users\\\\me\\\\Desktop\\\\takeoff.csv. Missing folders are made. Without it, text formats come back in the reply. For import_scopes: the PDF to read scopes from. For close_tab: the tab to close (default: the one showing)."
           },
           "overwrite": {
             "type": "boolean",

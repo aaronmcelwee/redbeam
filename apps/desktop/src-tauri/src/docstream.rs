@@ -130,7 +130,7 @@ pub async fn project_stream_copy(
     state: tauri::State<'_, DocStreams>,
     request: tauri::ipc::Request<'_>,
 ) -> Result<Option<String>, String> {
-    use crate::project::{export_target_ok, percent_decode};
+    use crate::project::{export_target_ok, make_export_folder, percent_decode};
     let header = |name: &str| -> Option<String> {
         request.headers().get(name).and_then(|v| v.to_str().ok()).and_then(percent_decode)
     };
@@ -174,6 +174,7 @@ pub async fn project_stream_copy(
             let path = std::path::PathBuf::from(need("x-redbeam-target")?);
             let overwrite = header("x-redbeam-overwrite").as_deref() == Some("1");
             export_target_ok(&path, overwrite)?;
+            make_export_folder(&path)?;
             if overwrite { Dest::Replace(path) } else { Dest::New(path) }
         }
         other => return Err(format!("unknown destination {other}")),

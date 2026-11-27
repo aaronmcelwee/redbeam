@@ -1604,8 +1604,8 @@ pub async fn project_create_document(
 
 /// Write an export (a pricing sheet, a report, an estimate PDF) to a path an
 /// AI app chose, instead of handing it back as text or dropping it in
-/// Downloads (Aaron, 2026-11-24). Only export file types; the folder must
-/// exist; nothing is replaced unless `x-redbeam-overwrite` is "1", and a PDF
+/// Downloads (Aaron, 2026-11-24). Only export file types; missing folders
+/// on the path are made; nothing is replaced unless `x-redbeam-overwrite` is "1", and a PDF
 /// is never replaced, so a drawing cannot be written over by an export.
 #[tauri::command]
 pub async fn write_export_file(request: tauri::ipc::Request<'_>) -> Result<String, String> {
@@ -1625,11 +1625,21 @@ pub async fn write_export_file(request: tauri::ipc::Request<'_>) -> Result<Strin
     };
     let path = PathBuf::from(&target);
     export_target_ok(&path, overwrite)?;
+    make_export_folder(&path)?;
     write_export(&path, bytes, overwrite)?;
     Ok(path.to_string_lossy().into_owned())
 }
 
 const EXPORT_EXTENSIONS: [&str; 10] = ["pdf", "csv", "tsv", "html", "htm", "json", "txt", "md", "xml", "png"];
+
+/// Make the folders on an export's path that are not there yet (issue #194):
+/// a copy may be asked for in a new folder anywhere, not only beside the PDF.
+pub(crate) fn make_export_folder(path: &Path) -> Result<(), String> {
+    match path.parent() {
+        Some(dir) if !dir.is_dir() => fs::create_dir_all(dir).map_err(|e| format!("could not make the folder: {e}")),
+        _ => Ok(()),
+    }
+}
 
 pub(crate) fn export_target_ok(path: &Path, overwrite: bool) -> Result<(), String> {
     if !path.is_absolute() {
@@ -1644,8 +1654,10 @@ pub(crate) fn export_target_ok(path: &Path, overwrite: bool) -> Result<(), Strin
         return Err(format!("an export can be .{}", EXPORT_EXTENSIONS.join(", .")));
     }
     match path.parent() {
-        Some(dir) if dir.is_dir() => {}
-        _ => return Err("that folder does not exist".to_string()),
+        Some(dir) if dir.as_os_str().is_empty() => return Err("give the folder as well as the file name".to_string()),
+        Some(dir) if dir.exists() && !dir.is_dir() => return Err("that folder is a file".to_string()),
+        Some(_) => {}
+        None => return Err("give the folder as well as the file name".to_string()),
     }
     if overwrite && ext == "pdf" && path.exists() {
         return Err("a PDF is never written over by an export; choose a new name".to_string());
@@ -1984,7 +1996,12 @@ mod tests {
         assert!(export_target_ok(Path::new("takeoff.csv"), false).is_err());
         assert!(export_target_ok(&dir.join("x.exe"), false).is_err());
         export_target_ok(&dir.join("shot.png"), false).unwrap();
-        assert!(export_target_ok(&dir.join("missing").join("x.csv"), false).is_err());
+        // A folder that is not there yet is made (issue #194).
+        let nested = dir.join("missing").join("deeper").join("x.csv");
+        export_target_ok(&nested, false).unwrap();
+        make_export_folder(&nested).unwrap();
+        write_export(&nested, b"a", false).unwrap();
+        assert!(export_target_ok(&nested.join("y.csv"), false).is_err());
         export_target_ok(&csv, false).unwrap();
         write_export(&csv, b"a,b", false).unwrap();
         assert!(write_export(&csv, b"c,d", false).is_err());
