@@ -86,6 +86,8 @@ export interface GenPiece {
   mitres: number
   /** [along0, along1, across0, across1], inches in the area's frame. */
   rect: [number, number, number, number]
+  /** A panel is counted each, never in linear feet. Default: a linear piece. */
+  kind?: 'linear' | 'panel'
 }
 
 export interface GenHardware { key: string; label: string; qty: number; unit?: string; note?: string }
@@ -106,9 +108,27 @@ export interface Generator {
   schema: PrimitiveParam[]
   /** Family order for the summary: frame first, then mains, then cross. */
   families: string[]
+  /** How the viewer draws each family, and its legend. Styles: frame, main, cross, panel, cut, over. */
+  look: Record<string, { style: string; legend: string }>
   generate(values: Values, length: number, width: number): GeneratedArea | { errors: string[] }
+  /** The island the viewer draws when no area is picked. */
+  typical(values: Values): { length: number; width: number }
+  /** The viewer's component sizes and suspension, for one island. */
+  facts(values: Values, d: { length: number; width: number; pieces: GenPiece[]; hardware: GenHardware[]; hangers: Array<[number, number]> }): GeneratorFacts
 }
 
+export interface GeneratorFacts {
+  components: Array<[string, string]>
+  suspension: Array<[string, string]>
+  /** Figures printed beside the drawing: along (under it) and across (to its right). */
+  ticks: { along: number[]; across: number[] }
+  /** One line under the drawing: where the figures are measured from. */
+  note: string
+  /** What the length runs along, for the drawing's dimension: "along the mains". */
+  along: string
+}
+
+const r2 = (x: number) => Math.round(x * 100) / 100
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 // ---------------------------------------------------------------------------
@@ -122,7 +142,7 @@ function fraction(sixteenths: number): string {
   const part = sixteenths - whole * 16
   if (part === 0) return `${whole}`
   const g = gcd(part, 16)
-  return `${whole}-${part / g}/${16 / g}`
+  return whole === 0 ? `${part / g}/${16 / g}` : `${whole}-${part / g}/${16 / g}`
 }
 
 /** 108 → 9'-0, 106 → 8'-10, 58.5 → 58-1/2in. Six feet and over in feet and inches. */
@@ -148,6 +168,47 @@ export function splitRun(total: number, max: number, seams: string): number[] {
   }
   const n = Math.ceil(total / max - 1e-9)
   return Array.from({ length: n }, () => total / n)
+}
+
+/** Evenly spaced points from a0 to a1, no farther apart than `spacing`, the first and last `fromEnd` in. */
+export function spacedPoints(a0: number, a1: number, spacing: number, fromEnd: number): number[] {
+  const e = Math.min(Math.max(0, fromEnd), (a1 - a0) / 2)
+  const span = a1 - a0 - 2 * e
+  const n = span > 1e-6 ? Math.ceil(span / spacing - 1e-9) + 1 : 1
+  return Array.from({ length: n }, (_, i) => (n === 1 ? (a0 + a1) / 2 : a0 + e + (span * i) / (n - 1)))
+}
+
+/** A size as the viewer prints it: 58-1/2", 9'-0. */
+const inchText = (v: number): string => formatPieceLength(v).replace(/in$/, '"')
+/** A typed figure: 207.125, never 207.12499999999997. */
+const fig = (v: number): string => String(Math.round(v * 1000) / 1000)
+const numOf = (values: Values, k: string): number | null => (typeof values[k] === 'number' ? (values[k] as number) : null)
+const listOf = (values: Values, k: string): number[] => (Array.isArray(values[k]) ? (values[k] as number[]) : [])
+const qtyOf = (hw: readonly GenHardware[], k: string): number => hw.find((h) => h.key === k)?.qty ?? 0
+/** The widest gap between hangers on one line; `line` 1 groups by across (runs along), 0 by along. */
+function widestGap(points: ReadonlyArray<[number, number]>, line: 0 | 1): number {
+  const by = new Map<number, number[]>()
+  for (const p of points) { const k = Math.round(p[line] * 1000); by.set(k, [...(by.get(k) ?? []), p[1 - line]!]) }
+  let w = 0
+  for (const xs of by.values()) { xs.sort((a, b) => a - b); for (let i = 1; i < xs.length; i++) w = Math.max(w, xs[i]! - xs[i - 1]!) }
+  return w
+}
+function hangerFacts(values: Values, hangers: ReadonlyArray<[number, number]>, line: 0 | 1, carriedOn: string, fromEndDefault = 'At the ends'): Array<[string, string]> {
+  const sp = numOf(values, 'hangerSpacing')
+  const fe = numOf(values, 'hangerFromEnd')
+  return [
+    ['Hanger spacing (max)', sp !== null ? `${fig(sp)}"` : 'Not set: ask before pricing'],
+    ['First hanger from the end', fe ? `${fig(fe)}"` : fromEndDefault],
+    ['Carried on', carriedOn],
+    ['Hangers on this island', hangers.length > 0 ? `${hangers.length}, at most ${inchText(widestGap(hangers, line))} apart` : '—'],
+  ]
+}
+/** Gaps between member faces across a span: the openings a person sees. */
+function openingsOf(centres: readonly number[], span: number, face: number, frame: number): number[] {
+  const faces = [frame, ...[...centres].sort((a, b) => a - b).flatMap((c) => [c - face / 2, c + face / 2]), span - frame]
+  const out: number[] = []
+  for (let i = 0; i + 1 < faces.length; i += 2) out.push(faces[i + 1]! - faces[i]!)
+  return out
 }
 
 // ---------------------------------------------------------------------------
@@ -256,17 +317,382 @@ function openCell(values: Values, L: number, W: number): GeneratedArea | { error
   const spacing = values['hangerSpacing']
   const hangers: Array<[number, number]> = []
   if (typeof spacing === 'number' && spacing > 0) {
-    const fromEnd = typeof values['hangerFromEnd'] === 'number' ? Math.max(0, values['hangerFromEnd']) : 0
-    for (const r of hangerRuns) {
-      // Evenly spaced, no farther apart than the spacing, the first and last fromEnd in.
-      const e = Math.min(fromEnd, (r.a1 - r.a0) / 2)
-      const span = r.a1 - r.a0 - 2 * e
-      const n = span > 1e-6 ? Math.ceil(span / spacing - 1e-9) + 1 : 1
-      for (let i = 0; i < n; i++) hangers.push([n === 1 ? (r.a0 + r.a1) / 2 : r.a0 + e + (span * i) / (n - 1), r.c])
-    }
+    const fromEnd = numOf(values, 'hangerFromEnd') ?? 0
+    for (const r of hangerRuns) for (const a of spacedPoints(r.a0, r.a1, spacing, fromEnd)) hangers.push([a, r.c])
     hardware.push({ key: 'hangers', label: 'Hangers', qty: hangers.length })
   }
   return { pieces, hardware, hangers }
+}
+
+function openCellFacts(values: Values, d: { length: number; width: number; pieces: GenPiece[]; hardware: GenHardware[]; hangers: Array<[number, number]> }): GeneratorFacts {
+  const face = numOf(values, 'memberWidth') ?? 0
+  const frameW = values['frame'] === 'none' ? 0 : face
+  const along = openingsOf(listOf(values, 'crossPositions'), d.length, face, frameW)
+  const across = openingsOf(listOf(values, 'mainPositions'), d.width, face, frameW)
+  const longest = d.pieces.reduce((m, p) => Math.max(m, p.length), 0)
+  const maxPiece = numOf(values, 'maxPiece')
+  return {
+    components: [
+      ['Member section', face > 0 ? `${fig(face)}" face × ${numOf(values, 'memberDepth') !== null ? fig(numOf(values, 'memberDepth')!) : '—'}" deep` : '—'],
+      ['Longest factory piece', `${maxPiece !== null ? formatPieceLength(maxPiece) : '—'}${longest > 0 ? ` (longest cut here ${formatPieceLength(longest)})` : ''}`],
+      ['Frame', `${String(values['frame'] ?? '—')}${values['frame'] === 'mitred' ? `, ${qtyOf(d.hardware, 'mitred-corners')} mitred corners` : ''}`],
+      ['Where members meet', `${String(values['crossJoin'] ?? '—')}, ${qtyOf(d.hardware, 'crossings')} crossings`],
+      ['Largest opening', along.length > 0 && across.length > 0 ? `${inchText(Math.max(...along))} × ${inchText(Math.max(...across))} clear` : '—'],
+      ['Smallest opening', along.length > 0 && across.length > 0 ? `${inchText(Math.min(...along))} × ${inchText(Math.min(...across))} clear` : '—'],
+    ],
+    suspension: hangerFacts(values, d.hangers, 1, 'Every main and frame main'),
+    ticks: { along: listOf(values, 'crossPositions'), across: listOf(values, 'mainPositions') },
+    note: 'Centrelines in inches, mains from the top edge, cross members from the left edge.',
+    along: 'along the mains',
+  }
+}
+
+function openCellTypical(values: Values): { length: number; width: number } {
+  const w = numOf(values, 'memberWidth') ?? 2
+  // As much again past the last centreline as before the first.
+  const fit = (list: number[]) => (list.length === 0 ? 120 : Math.max(...list) + Math.max(Math.min(...list), w))
+  return { length: numOf(values, 'length') ?? fit(listOf(values, 'crossPositions')), width: numOf(values, 'width') ?? fit(listOf(values, 'mainPositions')) }
+}
+
+const pieceName = (family: string, len: number, extra = '') => `${family} ${formatPieceLength(len)}${extra}`
+
+// ---------------------------------------------------------------------------
+// Linear baffles
+// ---------------------------------------------------------------------------
+
+const BAFFLE_SCHEMA: PrimitiveParam[] = [
+  { key: 'baffleThickness', label: 'Baffle thickness', kind: 'measure', default: 1, required: true, group: 'Members' },
+  { key: 'baffleHeight', label: 'Baffle height (drop)', kind: 'measure', default: 12, group: 'Members', help: 'Finish only: not geometry.' },
+  { key: 'endCaps', label: 'End caps', kind: 'bool', default: true, group: 'Members', help: 'A cap on both ends of every baffle line.' },
+  { key: 'mainsDirection', label: 'Baffle direction', kind: 'angle', default: null, group: 'Layout', help: 'Degrees on the sheet, 0 = left to right, 90 = top to bottom. Default: the scope\'s pattern direction, else 0.' },
+  { key: 'spacing', label: 'Baffle spacing (OC)', kind: 'measure', default: 12, required: true, group: 'Layout' },
+  { key: 'firstBaffle', label: 'First baffle centreline', kind: 'measure', group: 'Layout', help: 'Measured in from the top edge (the left edge when baffles run up and down). Default: baffles centred, both edge margins equal.' },
+  { key: 'endClearance', label: 'Clear at each end', kind: 'measure', default: 0, group: 'Layout', help: 'How far each baffle line stops short of the island\'s ends.' },
+  { key: 'maxPiece', label: 'Longest factory piece', kind: 'measure', default: 144, required: true, group: 'Factory pieces' },
+  { key: 'seams', label: 'Seams', kind: 'choice', choices: ['centred', 'from origin'], default: 'centred', group: 'Factory pieces', help: 'centred: each line in equal pieces; from origin: full pieces from the start, the rest last.' },
+  { key: 'hangerSpacing', label: 'Hanger spacing (max)', kind: 'measure', group: 'Suspension', help: 'No default: ask. Every baffle piece hangs on its own, on at least two hangers, no farther apart than this.' },
+  { key: 'hangerFromEnd', label: 'First hanger from the end', kind: 'measure', default: 6, group: 'Suspension', help: 'How far in from each end of a piece the first and last hangers sit.' },
+  ...AREA_SIZE_PARAMS,
+]
+
+function baffleLines(values: Values, W: number): number[] {
+  const t = numOf(values, 'baffleThickness') ?? 0
+  const s = numOf(values, 'spacing') ?? 0
+  const first = numOf(values, 'firstBaffle')
+  if (!(s > 0) || W < t) return []
+  if (first === null) {
+    const n = Math.floor((W - t) / s + 1e-9) + 1
+    const start = (W - (n - 1) * s) / 2
+    return Array.from({ length: n }, (_, i) => start + i * s)
+  }
+  const n = Math.floor((W - t / 2 - first) / s + 1e-9) + 1
+  return Array.from({ length: Math.max(0, n) }, (_, i) => first + i * s)
+}
+
+function linearBaffle(values: Values, L: number, W: number): GeneratedArea | { errors: string[] } {
+  const errors: string[] = []
+  const t = numOf(values, 'baffleThickness') ?? 0
+  const s = numOf(values, 'spacing') ?? 0
+  const maxPiece = numOf(values, 'maxPiece') ?? 0
+  const clear = numOf(values, 'endClearance') ?? 0
+  const first = numOf(values, 'firstBaffle')
+  if (!(t > 0)) errors.push('baffleThickness: must be more than zero')
+  if (!(s >= t)) errors.push(`spacing: ${fig(s)} in is less than one baffle (${fig(t)} in)`)
+  if (!(maxPiece > 0)) errors.push('maxPiece: must be more than zero')
+  if (!(L - 2 * clear > 0)) errors.push(`endClearance: ${fig(clear)} in at each end leaves nothing of ${formatPieceLength(L)}`)
+  if (first !== null && (first < t / 2 || first > W - t / 2)) errors.push(`firstBaffle: ${fig(first)} in puts the baffle outside the island (0 to ${fig(W)} in)`)
+  if (errors.length > 0) return { errors }
+  const lines = baffleLines(values, W)
+  if (lines.length === 0) return { errors: [`width: ${formatPieceLength(W)} holds no baffle`] }
+  const pieces: GenPiece[] = []
+  const hangers: Array<[number, number]> = []
+  const hs = numOf(values, 'hangerSpacing')
+  const fromEnd = numOf(values, 'hangerFromEnd') ?? 0
+  let seams = 0
+  for (const c of lines) {
+    const lens = splitRun(L - 2 * clear, maxPiece, values['seams'] as string)
+    seams += Math.max(0, lens.length - 1)
+    let at = clear
+    for (const len of lens) {
+      pieces.push({ sku: pieceName('Baffle', len), family: 'Baffle', length: len, mitres: 0, rect: [at, at + len, c - t / 2, c + t / 2] })
+      if (hs !== null && hs > 0) for (const a of spacedPoints(at, at + len, hs, fromEnd)) hangers.push([a, c])
+      at += len
+    }
+  }
+  const hardware: GenHardware[] = [{ key: 'seams', label: 'Splices', qty: seams }]
+  if (values['endCaps'] === true) hardware.push({ key: 'end-caps', label: 'End caps', qty: lines.length * 2 })
+  if (hangers.length > 0) hardware.push({ key: 'hangers', label: 'Hangers', qty: hangers.length })
+  return { pieces, hardware, hangers }
+}
+
+function baffleFacts(values: Values, d: { length: number; width: number; pieces: GenPiece[]; hardware: GenHardware[]; hangers: Array<[number, number]> }): GeneratorFacts {
+  const t = numOf(values, 'baffleThickness') ?? 0
+  const h = numOf(values, 'baffleHeight')
+  const lines = baffleLines(values, d.width)
+  const longest = d.pieces.reduce((m, p) => Math.max(m, p.length), 0)
+  const maxPiece = numOf(values, 'maxPiece')
+  const s = numOf(values, 'spacing') ?? 0
+  return {
+    components: [
+      ['Baffle section', `${fig(t)}" thick × ${h !== null ? fig(h) : '—'}" drop`],
+      ['Baffle lines', lines.length > 0 ? `${lines.length} at ${fig(s)}" OC` : '—'],
+      ['Edge margins', lines.length > 0 ? `${inchText(lines[0]!)} and ${inchText(d.width - lines[lines.length - 1]!)} to the centreline` : '—'],
+      ['Clear opening between baffles', s > t ? inchText(s - t) : '—'],
+      ['Longest factory piece', `${maxPiece !== null ? formatPieceLength(maxPiece) : '—'}${longest > 0 ? ` (longest cut here ${formatPieceLength(longest)})` : ''}`],
+      ['End caps', values['endCaps'] === true ? String(qtyOf(d.hardware, 'end-caps')) : 'None'],
+    ],
+    suspension: hangerFacts(values, d.hangers, 1, 'Every baffle piece on its own, two or more each'),
+    ticks: { along: [], across: lines },
+    note: 'Baffle centrelines in inches from the top edge.',
+    along: 'along the baffles',
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Linear planks on carriers
+// ---------------------------------------------------------------------------
+
+const PLANK_SCHEMA: PrimitiveParam[] = [
+  { key: 'plankWidth', label: 'Plank face width', kind: 'measure', default: 6, required: true, group: 'Members' },
+  { key: 'gap', label: 'Reveal between planks', kind: 'measure', default: 0.5, group: 'Members' },
+  { key: 'trim', label: 'Perimeter trim', kind: 'bool', default: true, group: 'Members' },
+  { key: 'mainsDirection', label: 'Plank direction', kind: 'angle', default: null, group: 'Layout', help: 'Degrees on the sheet, 0 = left to right, 90 = top to bottom. Default: the scope\'s pattern direction, else 0.' },
+  { key: 'rows', label: 'Row layout', kind: 'choice', choices: ['centred', 'from origin'], default: 'centred', group: 'Layout', help: 'centred: equal ripped rows at both edges; from origin: full rows from the top edge, the ripped row last. No ripped row is narrower than half a plank.' },
+  { key: 'maxPiece', label: 'Longest plank', kind: 'measure', default: 96, required: true, group: 'Factory pieces' },
+  { key: 'stagger', label: 'End-joint stagger', kind: 'choice', choices: ['none', 'half', 'third'], default: 'half', group: 'Factory pieces', help: 'Each row starts this far into a plank from the row before, so end joints do not line up.' },
+  { key: 'carrierMax', label: 'Longest carrier', kind: 'measure', default: 144, group: 'Factory pieces' },
+  { key: 'carrierSpacing', label: 'Carrier spacing (max)', kind: 'measure', default: 48, required: true, group: 'Suspension', help: 'Carriers run across the planks, evenly spaced, no farther apart than this.' },
+  { key: 'carrierFromEnd', label: 'First carrier from the end', kind: 'measure', default: 12, group: 'Suspension' },
+  { key: 'hangerSpacing', label: 'Hanger spacing (max)', kind: 'measure', group: 'Suspension', help: 'No default: ask. Hangers along every carrier, spaced evenly, no farther apart than this.' },
+  { key: 'hangerFromEnd', label: 'First hanger from the end', kind: 'measure', default: 6, group: 'Suspension' },
+  ...AREA_SIZE_PARAMS,
+]
+
+/** Plank rows across the width: [start, width, ripped]. */
+function plankRows(values: Values, W: number): Array<{ c0: number; w: number; ripped: boolean }> {
+  const pw = numOf(values, 'plankWidth') ?? 0
+  const gap = numOf(values, 'gap') ?? 0
+  const m = pw + gap
+  if (!(pw > 0)) return []
+  let full = Math.floor((W + gap) / m + 1e-9)
+  const rows: Array<{ c0: number; w: number; ripped: boolean }> = []
+  const rest = (n: number) => W - (n * m - gap)
+  if (rest(full) <= 1e-6) {
+    for (let i = 0; i < full; i++) rows.push({ c0: i * m, w: pw, ripped: false })
+    return rows
+  }
+  if (values['rows'] === 'from origin') {
+    let rip = W - full * m
+    while (rip < pw / 2 - 1e-6 && full > 0) { full--; rip += m }
+    for (let i = 0; i < full; i++) rows.push({ c0: i * m, w: pw, ripped: false })
+    if (rip > 1e-6) rows.push({ c0: full * m, w: rip, ripped: true })
+    return rows
+  }
+  let rip = (rest(full) - 2 * gap) / 2
+  while (rip < pw / 2 - 1e-6 && full > 0) { full--; rip = (rest(full) - 2 * gap) / 2 }
+  if (rip > 1e-6) rows.push({ c0: 0, w: rip, ripped: true })
+  const start = rip > 1e-6 ? rip + gap : 0
+  for (let i = 0; i < full; i++) rows.push({ c0: start + i * m, w: pw, ripped: false })
+  if (rip > 1e-6) rows.push({ c0: W - rip, w: rip, ripped: true })
+  return rows
+}
+
+function plankSlat(values: Values, L: number, W: number): GeneratedArea | { errors: string[] } {
+  const errors: string[] = []
+  const pw = numOf(values, 'plankWidth') ?? 0
+  const maxPiece = numOf(values, 'maxPiece') ?? 0
+  const cs = numOf(values, 'carrierSpacing') ?? 0
+  const carrierMax = numOf(values, 'carrierMax') ?? 144
+  if (!(pw > 0)) errors.push('plankWidth: must be more than zero')
+  if (!(maxPiece > 0)) errors.push('maxPiece: must be more than zero')
+  if (!(cs > 0)) errors.push('carrierSpacing: must be more than zero')
+  if (!(carrierMax > 0)) errors.push('carrierMax: must be more than zero')
+  if (errors.length > 0) return { errors }
+  const rows = plankRows(values, W)
+  if (rows.length === 0) return { errors: [`width: ${formatPieceLength(W)} holds no plank`] }
+  const pieces: GenPiece[] = []
+  const stagger = values['stagger'] === 'half' ? 2 : values['stagger'] === 'third' ? 3 : 1
+  let joints = 0
+  rows.forEach((r, i) => {
+    const off = ((i % stagger) * maxPiece) / stagger
+    const lens: number[] = []
+    let left = L
+    if (off > 1e-6) { const f = Math.min(off, left); lens.push(f); left -= f }
+    while (left > maxPiece + 1e-6) { lens.push(maxPiece); left -= maxPiece }
+    if (left > 1e-6) lens.push(left)
+    joints += Math.max(0, lens.length - 1)
+    let at = 0
+    for (const len of lens) {
+      pieces.push({
+        sku: pieceName(r.ripped ? 'Plank ripped' : 'Plank', len, r.ripped ? ` × ${formatPieceLength(r.w)}` : ''),
+        family: r.ripped ? 'Plank ripped' : 'Plank', length: len, mitres: 0, rect: [at, at + len, r.c0, r.c0 + r.w],
+      })
+      at += len
+    }
+  })
+  if (values['trim'] === true) {
+    const t = 1
+    for (const c0 of [0, W - t]) { let at = 0; for (const len of splitRun(L, carrierMax, 'from origin')) { pieces.push({ sku: pieceName('Trim', len), family: 'Trim', length: len, mitres: 0, rect: [at, at + len, c0, c0 + t] }); at += len } }
+    for (const a0 of [0, L - t]) { let at = t; for (const len of splitRun(W - 2 * t, carrierMax, 'from origin')) { pieces.push({ sku: pieceName('Trim', len), family: 'Trim', length: len, mitres: 0, rect: [a0, a0 + t, at, at + len] }); at += len } }
+  }
+  const carriers = spacedPoints(0, L, cs, numOf(values, 'carrierFromEnd') ?? 0)
+  let carrierSplices = 0
+  const hangers: Array<[number, number]> = []
+  const hs = numOf(values, 'hangerSpacing')
+  for (const a of carriers) {
+    const lens = splitRun(W, carrierMax, 'from origin')
+    carrierSplices += Math.max(0, lens.length - 1)
+    let at = 0
+    for (const len of lens) { pieces.push({ sku: pieceName('Carrier', len), family: 'Carrier', length: len, mitres: 0, rect: [a - 0.75, a + 0.75, at, at + len] }); at += len }
+    if (hs !== null && hs > 0) for (const c of spacedPoints(0, W, hs, numOf(values, 'hangerFromEnd') ?? 0)) hangers.push([a, c])
+  }
+  const hardware: GenHardware[] = [
+    { key: 'seams', label: 'Plank end joints', qty: joints },
+    { key: 'plank-clips', label: 'Plank clips', qty: rows.length * carriers.length },
+    { key: 'carrier-splices', label: 'Carrier splices', qty: carrierSplices },
+  ]
+  if (hangers.length > 0) hardware.push({ key: 'hangers', label: 'Hangers', qty: hangers.length })
+  return { pieces, hardware, hangers }
+}
+
+function plankFacts(values: Values, d: { length: number; width: number; pieces: GenPiece[]; hardware: GenHardware[]; hangers: Array<[number, number]> }): GeneratorFacts {
+  const rows = plankRows(values, d.width)
+  const ripped = rows.filter((r) => r.ripped)
+  const carriers = spacedPoints(0, d.length, numOf(values, 'carrierSpacing') ?? 48, numOf(values, 'carrierFromEnd') ?? 0)
+  const pw = numOf(values, 'plankWidth') ?? 0
+  const maxPiece = numOf(values, 'maxPiece')
+  const gaps = carriers.slice(1).map((a, i) => a - carriers[i]!)
+  return {
+    components: [
+      ['Plank', `${fig(pw)}" face, ${fig(numOf(values, 'gap') ?? 0)}" reveal, ${fig(pw + (numOf(values, 'gap') ?? 0))}" module`],
+      ['Rows', `${rows.length - ripped.length} full${ripped.length > 0 ? `, ${ripped.length} ripped to ${inchText(ripped[0]!.w)}` : ''}`],
+      ['Longest plank', `${maxPiece !== null ? formatPieceLength(maxPiece) : '—'}, ${String(values['stagger'] ?? 'none')} stagger, ${qtyOf(d.hardware, 'seams')} end joints`],
+      ['Carriers', `${carriers.length} across${gaps.length > 0 ? `, at most ${inchText(Math.max(...gaps))} apart` : ''}`],
+      ['Plank clips', `${qtyOf(d.hardware, 'plank-clips')}, one where each row crosses a carrier`],
+      ['Perimeter trim', values['trim'] === true ? 'Yes' : 'None'],
+    ],
+    suspension: hangerFacts(values, d.hangers, 0, 'Every carrier'),
+    ticks: { along: carriers, across: [] },
+    note: 'Carrier centrelines in inches from the left edge.',
+    along: 'along the planks',
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lay-in panels in an exposed tee grid
+// ---------------------------------------------------------------------------
+
+const PANEL_SCHEMA: PrimitiveParam[] = [
+  { key: 'moduleAlong', label: 'Panel size along the mains', kind: 'measure', default: 24, required: true, group: 'Members', help: 'Cross tees sit this far apart.' },
+  { key: 'moduleAcross', label: 'Panel size across (main spacing)', kind: 'measure', default: 48, required: true, group: 'Members', help: 'Mains sit this far apart; cross tees are this long.' },
+  { key: 'teeFace', label: 'Tee face', kind: 'measure', default: 0.9375, group: 'Members' },
+  { key: 'mainsDirection', label: 'Mains direction', kind: 'angle', default: null, group: 'Layout', help: 'Degrees on the sheet, 0 = left to right, 90 = top to bottom. Default: the scope\'s pattern direction, else 0.' },
+  { key: 'layout', label: 'Grid layout', kind: 'choice', choices: ['centred', 'from origin'], default: 'centred', group: 'Layout', help: 'centred: equal border panels at both edges, none less than half a panel; from origin: full panels from the top left corner, cut panels last.' },
+  { key: 'mainLength', label: 'Main tee length', kind: 'measure', default: 144, group: 'Factory pieces' },
+  { key: 'wallAngleLength', label: 'Wall angle length', kind: 'measure', default: 120, group: 'Factory pieces' },
+  { key: 'hangerSpacing', label: 'Hanger wire spacing (max)', kind: 'measure', default: 48, group: 'Suspension', help: 'Along every main.' },
+  { key: 'hangerFromEnd', label: 'First wire from the end', kind: 'measure', default: 8, group: 'Suspension' },
+  ...AREA_SIZE_PARAMS,
+]
+
+/** Grid lines across a span: full modules, with equal borders (centred) or the cut last. */
+function gridLines(span: number, m: number, layout: string): number[] {
+  if (!(m > 0)) return []
+  const n = Math.floor(span / m + 1e-9)
+  const rem = span - n * m
+  if (layout === 'from origin' || rem <= 1e-6) {
+    const out: number[] = []
+    for (let x = m; x < span - 1e-6; x += m) out.push(x)
+    return out
+  }
+  if (n === 0) return []
+  const b = (rem + m) / 2
+  const out: number[] = [b]
+  for (let i = 1; i < n; i++) out.push(b + i * m)
+  return out
+}
+
+function panelGrid(values: Values, L: number, W: number): GeneratedArea | { errors: string[] } {
+  const errors: string[] = []
+  const ma = numOf(values, 'moduleAlong') ?? 0
+  const mc = numOf(values, 'moduleAcross') ?? 0
+  const tf = numOf(values, 'teeFace') ?? 0.9375
+  const mainLen = numOf(values, 'mainLength') ?? 144
+  const waLen = numOf(values, 'wallAngleLength') ?? 120
+  if (!(ma > 0)) errors.push('moduleAlong: must be more than zero')
+  if (!(mc > 0)) errors.push('moduleAcross: must be more than zero')
+  if (!(mainLen > 0)) errors.push('mainLength: must be more than zero')
+  if (!(waLen > 0)) errors.push('wallAngleLength: must be more than zero')
+  if (errors.length > 0) return { errors }
+  const layout = values['layout'] as string
+  const crossAt = gridLines(L, ma, layout)
+  const mainsAt = gridLines(W, mc, layout)
+  const pieces: GenPiece[] = []
+  const bA = [0, ...crossAt, L]
+  const bC = [0, ...mainsAt, W]
+  const dims = (a: number, c: number) => `${formatPieceLength(a).replace(/in$/, '')} × ${formatPieceLength(c)}`
+  // Panels first, so the tees draw over them.
+  for (let i = 0; i + 1 < bA.length; i++) for (let j = 0; j + 1 < bC.length; j++) {
+    const a = bA[i + 1]! - bA[i]!, c = bC[j + 1]! - bC[j]!
+    const full = Math.abs(a - ma) < 1e-6 && Math.abs(c - mc) < 1e-6
+    pieces.push({ sku: full ? `Panel ${dims(a, c)}` : `Panel cut ${dims(a, c)}`, family: full ? 'Panel' : 'Panel cut', length: Math.max(a, c), mitres: 0, rect: [bA[i]!, bA[i + 1]!, bC[j]!, bC[j + 1]!], kind: 'panel' })
+  }
+  let splices = 0
+  const hangers: Array<[number, number]> = []
+  const hs = numOf(values, 'hangerSpacing')
+  for (const c of mainsAt) {
+    const lens = splitRun(L, mainLen, 'from origin')
+    splices += Math.max(0, lens.length - 1)
+    let at = 0
+    for (const len of lens) { pieces.push({ sku: pieceName('Main tee', len), family: 'Main tee', length: len, mitres: 0, rect: [at, at + len, c - tf / 2, c + tf / 2] }); at += len }
+    if (hs !== null && hs > 0) for (const a of spacedPoints(0, L, hs, numOf(values, 'hangerFromEnd') ?? 0)) hangers.push([a, c])
+  }
+  for (let j = 0; j + 1 < bC.length; j++) {
+    const c0 = bC[j]!, c1 = bC[j + 1]!
+    const len = c1 - c0
+    const full = Math.abs(len - mc) < 1e-6
+    for (const a of crossAt) {
+      pieces.push({
+        sku: full ? pieceName('Cross tee', len) : pieceName('Cross tee cut', len), family: full ? 'Cross tee' : 'Cross tee cut', length: len, mitres: 0,
+        rect: [a - tf / 2, a + tf / 2, c0 + (j > 0 ? tf / 2 : 0), c1 - (j + 2 < bC.length ? tf / 2 : 0)],
+      })
+    }
+  }
+  const t = 1
+  for (const c0 of [0, W - t]) { let at = 0; for (const len of splitRun(L, waLen, 'from origin')) { pieces.push({ sku: pieceName('Wall angle', len), family: 'Wall angle', length: len, mitres: 0, rect: [at, at + len, c0, c0 + t] }); at += len } }
+  for (const a0 of [0, L - t]) { let at = t; for (const len of splitRun(W - 2 * t, waLen, 'from origin')) { pieces.push({ sku: pieceName('Wall angle', len), family: 'Wall angle', length: len, mitres: 0, rect: [a0, a0 + t, at, at + len] }); at += len } }
+  const hardware: GenHardware[] = [
+    { key: 'seams', label: 'Main tee splices', qty: splices },
+    { key: 'area', label: 'Ceiling area', qty: r2(L * W / 144), unit: 'SF' },
+  ]
+  if (hangers.length > 0) hardware.push({ key: 'hangers', label: 'Hanger wires', qty: hangers.length })
+  return { pieces, hardware, hangers }
+}
+
+function panelFacts(values: Values, d: { length: number; width: number; pieces: GenPiece[]; hardware: GenHardware[]; hangers: Array<[number, number]> }): GeneratorFacts {
+  const ma = numOf(values, 'moduleAlong') ?? 0
+  const mc = numOf(values, 'moduleAcross') ?? 0
+  const layout = values['layout'] as string
+  const crossAt = gridLines(d.length, ma, layout)
+  const mainsAt = gridLines(d.width, mc, layout)
+  const count = (f: string) => d.pieces.filter((p) => p.family === f).length
+  const border = (lines: number[], span: number) => (lines.length === 0 ? span : Math.min(lines[0]!, span - lines[lines.length - 1]!))
+  const waLf = d.pieces.filter((p) => p.family === 'Wall angle').reduce((s, p) => s + p.length, 0) / 12
+  return {
+    components: [
+      ['Grid module', `${inchText(ma)} along × ${inchText(mc)} across`],
+      ['Tee face', `${inchText(numOf(values, 'teeFace') ?? 0.9375)}`],
+      ['Mains', `${mainsAt.length} runs, ${inchText(mc)} OC, ${formatPieceLength(numOf(values, 'mainLength') ?? 144)} tees, ${qtyOf(d.hardware, 'seams')} splices`],
+      ['Cross tees', `${count('Cross tee')} full, ${count('Cross tee cut')} cut at the border`],
+      ['Panels', `${count('Panel')} full, ${count('Panel cut')} cut`],
+      ['Smallest border', `${inchText(border(crossAt, d.length))} along, ${inchText(border(mainsAt, d.width))} across`],
+      ['Wall angle', `${Math.round(waLf * 10) / 10} LF`],
+    ],
+    suspension: hangerFacts(values, d.hangers, 1, 'Every main'),
+    ticks: { along: crossAt, across: mainsAt },
+    note: 'Grid lines in inches: cross tees from the left edge, mains from the top edge.',
+    along: 'along the mains',
+  }
 }
 
 export const GENERATORS: Record<string, Generator> = {
@@ -287,7 +713,79 @@ export const GENERATORS: Record<string, Generator> = {
     ],
     schema: OPEN_CELL_SCHEMA,
     families: ['Frame main', 'Frame end', 'Main', 'Cross'],
+    look: {
+      'Frame main': { style: 'frame', legend: 'Frame' }, 'Frame end': { style: 'frame', legend: 'Frame' },
+      Main: { style: 'main', legend: 'Mains' }, Cross: { style: 'cross', legend: 'Cross members' },
+    },
     generate: openCell,
+    typical: openCellTypical,
+    facts: openCellFacts,
+  },
+  linear_baffle: {
+    id: 'linear_baffle',
+    label: 'Linear baffles',
+    description: 'Parallel baffles at one on-centre spacing, centred across the island (or from a first centreline), each line cut into factory pieces. '
+      + 'Every piece hangs on its own hangers. One SKU per distinct piece length. Rectangular islands, one area each.',
+    rules: [
+      'Parallel baffle lines at one on-centre spacing, run the island\'s length.',
+      'Lines are centred across the island so both edge margins match, unless a first centreline is given.',
+      'Each line stops short of both ends by the end clearance.',
+      'A line longer than the longest factory piece is split, in equal pieces (centred) or full pieces from the start. Each joint is a splice.',
+      'Every piece hangs on its own: at least two hangers, evenly spaced, no farther apart than the hanger spacing.',
+      'With end caps, both ends of every line get one.',
+    ],
+    schema: BAFFLE_SCHEMA,
+    families: ['Baffle'],
+    look: { Baffle: { style: 'main', legend: 'Baffles' } },
+    generate: linearBaffle,
+    typical: (v) => ({ length: numOf(v, 'length') ?? 240, width: numOf(v, 'width') ?? 120 }),
+    facts: baffleFacts,
+  },
+  plank_slat: {
+    id: 'plank_slat',
+    label: 'Linear planks on carriers',
+    description: 'Planks side by side with a reveal, clipped to carriers that run across them. Rows are full planks with ripped rows at the edges; '
+      + 'end joints are staggered row to row. One SKU per distinct plank length and rip. Rectangular islands, one area each.',
+    rules: [
+      'Planks run the island\'s length, side by side with a reveal between them.',
+      'Full rows fill the width; what is left is ripped, split equally at both edges (centred) or last. No ripped row is narrower than half a plank.',
+      'A row longer than the longest plank is made of full planks, each row starting a stagger into a plank from the row before.',
+      'Carriers run across the planks, evenly spaced, no farther apart than the carrier spacing. Every row is clipped to every carrier.',
+      'Hangers go along every carrier, evenly spaced, no farther apart than the hanger spacing.',
+      'With perimeter trim, trim runs the four edges in full lengths from the corner.',
+    ],
+    schema: PLANK_SCHEMA,
+    families: ['Plank', 'Plank ripped', 'Carrier', 'Trim'],
+    look: {
+      Plank: { style: 'main', legend: 'Planks' }, 'Plank ripped': { style: 'cross', legend: 'Ripped planks' },
+      Carrier: { style: 'over', legend: 'Carriers (above)' }, Trim: { style: 'frame', legend: 'Trim' },
+    },
+    generate: plankSlat,
+    typical: (v) => ({ length: numOf(v, 'length') ?? 240, width: numOf(v, 'width') ?? 100 }),
+    facts: plankFacts,
+  },
+  panel_grid: {
+    id: 'panel_grid',
+    label: 'Lay-in panels in a tee grid',
+    description: 'An exposed tee grid with lay-in panels: mains at the panel width, cross tees between them, wall angle around the edge. '
+      + 'Border panels are equal at both edges (centred) or cut last. Panels count each; tees and wall angle by length. Rectangular rooms, one area each.',
+    rules: [
+      'Mains run the room\'s length at the across module; cross tees run between mains at the along module.',
+      'The grid is centred so both border rows match and none is less than half a panel, or laid from the top left corner with the cut last.',
+      'Mains are bought in main tee lengths, joined end to end from the start; the last is cut. Each joint is a splice.',
+      'A cross tee in a border bay is cut to the border and rests on the wall angle.',
+      'Every grid cell holds one panel: full where both sides are a module, cut otherwise.',
+      'Wall angle runs the four edges. Hanger wires go along every main, no farther apart than the wire spacing.',
+    ],
+    schema: PANEL_SCHEMA,
+    families: ['Main tee', 'Cross tee', 'Cross tee cut', 'Wall angle', 'Panel', 'Panel cut'],
+    look: {
+      'Main tee': { style: 'main', legend: 'Main tees' }, 'Cross tee': { style: 'cross', legend: 'Cross tees' }, 'Cross tee cut': { style: 'cross', legend: 'Cross tees' },
+      'Wall angle': { style: 'frame', legend: 'Wall angle' }, Panel: { style: 'panel', legend: 'Panels' }, 'Panel cut': { style: 'cut', legend: 'Cut panels' },
+    },
+    generate: panelGrid,
+    typical: (v) => ({ length: numOf(v, 'length') ?? 220, width: numOf(v, 'width') ?? 170 }),
+    facts: panelFacts,
   },
 }
 
@@ -301,6 +799,23 @@ export const OPEN_CELL_EXAMPLE = {
     memberDepth: { default: 6 },
     frame: { default: 'mitred' },
     maxPiece: { default: 120 },
+  },
+}
+
+/** One worked example a generator, for describe_primitive. */
+export const PRIMITIVE_EXAMPLES: Record<string, Record<string, unknown>> = {
+  parallel_open_cell: OPEN_CELL_EXAMPLE,
+  linear_baffle: {
+    name: 'Linear baffle 1x12 at 12 OC', generator: 'linear_baffle', description: '1" x 12" baffles at 12" on centre, 12\' factory pieces.',
+    parameters: { baffleThickness: { default: 1 }, baffleHeight: { default: 12 }, spacing: { default: 12 }, maxPiece: { default: 144 } },
+  },
+  plank_slat: {
+    name: 'Linear plank 6in on carriers', generator: 'plank_slat', description: '6" planks with a 1/2" reveal, 8\' lengths, half stagger, carriers 48" max.',
+    parameters: { plankWidth: { default: 6 }, gap: { default: 0.5 }, maxPiece: { default: 96 }, stagger: { default: 'half' }, carrierSpacing: { default: 48 } },
+  },
+  panel_grid: {
+    name: 'Lay-in 2x4 tee grid', generator: 'panel_grid', description: '24" x 48" lay-in panels in 15/16" exposed tee, centred, wires 48" on the mains.',
+    parameters: { moduleAlong: { default: 24 }, moduleAcross: { default: 48 }, layout: { default: 'centred' } },
   },
 }
 
@@ -490,8 +1005,10 @@ export interface PrimitiveSkuLine {
   family: string
   count: number
   lengthInches: number
+  /** 0 for a panel: panels count each. */
   linearFeet: number
   mitres: number
+  panel?: boolean
 }
 
 export interface PrimitiveAreaResult {
@@ -516,8 +1033,6 @@ export interface PrimitiveLayout {
   totalPieces: number
   totalLinearFeet: number
 }
-
-const r2 = (x: number) => Math.round(x * 100) / 100
 
 export function layoutPrimitive(prim: ScopePrimitive, groups: readonly PrimitiveGroup[], labelOf: (markupId: string) => string = (id) => id): PrimitiveLayout {
   const out: PrimitiveLayout = { skus: [], hardware: [], areas: [], shapes: [], blockers: [], warnings: [], totalPieces: 0, totalLinearFeet: 0 }
@@ -568,7 +1083,7 @@ export function layoutPrimitive(prim: ScopePrimitive, groups: readonly Primitive
     if ('errors' in made) { out.blockers.push(...made.errors.map((e) => `area ${label}: ${e}`)); continue }
     const counts: Record<string, number> = {}
     for (const p of made.pieces) {
-      const line = skus.get(p.sku) ?? { sku: p.sku, family: p.family, count: 0, lengthInches: r2(p.length), linearFeet: 0, mitres: p.mitres }
+      const line = skus.get(p.sku) ?? { sku: p.sku, family: p.family, count: 0, lengthInches: r2(p.length), linearFeet: 0, mitres: p.mitres, ...(p.kind === 'panel' ? { panel: true } : {}) }
       line.count++
       skus.set(p.sku, line)
       counts[p.sku] = (counts[p.sku] ?? 0) + 1
@@ -592,7 +1107,7 @@ export function layoutPrimitive(prim: ScopePrimitive, groups: readonly Primitive
   }
   const order = (f: string) => { const i = gen.families.indexOf(f); return i < 0 ? 99 : i }
   out.skus = [...skus.values()]
-    .map((s) => ({ ...s, linearFeet: r2(s.count * s.lengthInches / 12) }))
+    .map((s) => ({ ...s, linearFeet: s.panel === true ? 0 : r2(s.count * s.lengthInches / 12) }))
     .sort((a, b) => order(a.family) - order(b.family) || b.lengthInches - a.lengthInches || a.mitres - b.mitres)
   out.hardware = [...hw.values()]
   out.totalPieces = out.skus.reduce((s, x) => s + x.count, 0)
@@ -658,21 +1173,16 @@ export function drawPrimitiveArea(prim: ScopePrimitive, areaId: string | null, s
   if (gen === undefined) return empty([`generator: ${prim.definition.generator} is not one REDBEAM has`])
   const { values, errors } = resolveValues(prim.definition, prim.parameters, areaId === null ? undefined : prim.areas?.[areaId], areaId ?? 'typical')
   if (errors.length > 0) return { ...empty(errors), values }
-  const fit = (key: string): number => {
-    const list = values[key]
-    const w = typeof values['memberWidth'] === 'number' ? values['memberWidth'] : 2
-    if (!Array.isArray(list) || list.length === 0) return 120
-    // As much again past the last centreline as before the first.
-    return Math.max(...list) + Math.max(Math.min(...list), w)
-  }
-  const L = size?.length ?? (typeof values['length'] === 'number' ? values['length'] : fit('crossPositions'))
-  const W = size?.width ?? (typeof values['width'] === 'number' ? values['width'] : fit('mainPositions'))
+  const typical = gen.typical(values)
+  const L = size?.length ?? typical.length
+  const W = size?.width ?? typical.width
   const made = gen.generate(values, L, W)
   if ('errors' in made) return { ...empty(made.errors, L, W), values }
   // A seam is where one piece of a run ends and the next starts.
   const seams: Array<[number, number]> = []
   const ends = new Map<string, number>()
   for (const p of made.pieces) {
+    if (p.kind === 'panel') continue
     const [a0, a1, c0, c1] = p.rect
     const alongRun = a1 - a0 >= c1 - c0
     const k0 = alongRun ? `a:${(c0 + c1) / 2}:${a0}` : `c:${(a0 + a1) / 2}:${c0}`

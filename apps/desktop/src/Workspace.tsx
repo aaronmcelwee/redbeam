@@ -21,7 +21,7 @@ import {
   checkOutline, type OutlineIssue,
   PATTERN_RECIPE_KEY, PATTERN_FORMAT, checkPatternRecipe, recipeErrorLine, productLabelFor, scopeProductLabel, readPatternRecipe, builtInAsRecipe,
   approvePatternRecipe, approvePatternLayer, removePatternLayer,
-  PRIMITIVE_KEY, checkPrimitiveDefinition, readScopePrimitive, resolveValues, GENERATORS, describeGenerator, OPEN_CELL_EXAMPLE,
+  PRIMITIVE_KEY, checkPrimitiveDefinition, readScopePrimitive, resolveValues, GENERATORS, describeGenerator, PRIMITIVE_EXAMPLES,
   type PatternRecipe, type Polygon, type FieldFrame, areaRegion, regionArea,
 } from '@redbeam/domain'
 import {
@@ -9722,7 +9722,7 @@ export default function Workspace({
             const g = typeof params['generator'] === 'string' ? params['generator'] : 'parallel_open_cell'
             const about = describeGenerator(g)
             if (about === null) return { error: `no generator "${g}" (generators: ${Object.keys(GENERATORS).join(', ')})` }
-            return { ...about, example: OPEN_CELL_EXAMPLE, note: 'Save one with redbeam_save_primitive {definition: {name, generator, parameters: {key: {default, required?, label?}}}}.' }
+            return { ...about, example: PRIMITIVE_EXAMPLES[g], note: 'Save one with redbeam_save_primitive {definition: {name, generator, parameters: {key: {default, required?, label?}}}}.' }
           }
           const d = getPrimitive(pid, typeof params['version'] === 'number' ? params['version'] : undefined)
           if (d === undefined) return { error: `no primitive "${pid}" in the library`, library: primitiveSummaries().map((e) => ({ primitiveId: e.id, name: e.latest.name })) }

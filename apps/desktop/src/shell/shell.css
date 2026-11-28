@@ -3886,6 +3886,9 @@ html[data-backdrop="tabbed"] .dockgroup {
 .pv-svg .pv-frame { fill: color-mix(in srgb, var(--rb-ink) 70%, transparent); }
 .pv-svg .pv-main { fill: color-mix(in srgb, var(--rb-accent) 80%, transparent); }
 .pv-svg .pv-cross { fill: color-mix(in srgb, #c25e00 75%, transparent); }
+.pv-svg .pv-panel { fill: color-mix(in srgb, var(--rb-accent) 10%, transparent); stroke: color-mix(in srgb, var(--rb-ink) 25%, transparent); stroke-width: 0.3; }
+.pv-svg .pv-cut { fill: color-mix(in srgb, #c25e00 16%, transparent); stroke: color-mix(in srgb, var(--rb-ink) 25%, transparent); stroke-width: 0.3; }
+.pv-svg .pv-over { fill: color-mix(in srgb, #6b3fb5 55%, transparent); }
 .pv-svg .pv-seam { fill: none; stroke: var(--rb-bad); stroke-width: 0.9; }
 .pv-svg .pv-hanger { fill: #1a9a4a; }
 .pv-dim { fill: var(--rb-ink); font-weight: 600; }
@@ -3896,6 +3899,9 @@ html[data-backdrop="tabbed"] .dockgroup {
 .pv-key.pv-frame { background: color-mix(in srgb, var(--rb-ink) 70%, transparent); }
 .pv-key.pv-main { background: var(--rb-accent); }
 .pv-key.pv-cross { background: #c25e00; }
+.pv-key.pv-panel { background: color-mix(in srgb, var(--rb-accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--rb-ink) 30%, transparent); height: 10px; }
+.pv-key.pv-cut { background: color-mix(in srgb, #c25e00 20%, transparent); border: 1px solid color-mix(in srgb, var(--rb-ink) 30%, transparent); height: 10px; }
+.pv-key.pv-over { background: color-mix(in srgb, #6b3fb5 55%, transparent); }
 .pv-key.round { width: 9px; height: 9px; border-radius: 50%; }
 .pv-key.pv-seam { border: 1.5px solid var(--rb-bad); background: transparent; }
 .pv-key.pv-hanger { background: #1a9a4a; }

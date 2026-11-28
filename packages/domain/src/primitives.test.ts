@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  checkPrimitiveDefinition, drawPrimitiveArea, formatPieceLength, layoutPrimitive, OPEN_CELL_EXAMPLE, splitRun,
+  checkPrimitiveDefinition, drawPrimitiveArea, formatPieceLength, GENERATORS, layoutPrimitive, OPEN_CELL_EXAMPLE, PRIMITIVE_EXAMPLES, splitRun,
   type PrimitiveGroup, type ScopePrimitive,
 } from './primitives.js'
 
@@ -123,5 +123,76 @@ describe('Parallel Open Cell primitive', () => {
     const typical = drawPrimitiveArea(bay({ areas: {} }), null)
     expect(typical.length).toBeCloseTo(207.125 + 8.875)
     expect(typical.errors).toEqual([])
+  })
+})
+
+/** A library primitive from its worked example, with scope values. */
+function example(id: string, parameters: Record<string, unknown> = {}): ScopePrimitive {
+  const check = checkPrimitiveDefinition(PRIMITIVE_EXAMPLES[id])
+  if (!check.ok) throw new Error(check.errors.join('; '))
+  return { definition: check.definition, parameters }
+}
+const cutList = (prim: ScopePrimitive, group: PrimitiveGroup) => {
+  const laid = layoutPrimitive(prim, [group])
+  return { laid, skus: Object.fromEntries(laid.skus.map((s) => [s.sku, s.count])), hw: Object.fromEntries(laid.hardware.map((h) => [h.key, h.qty])) }
+}
+
+describe('more primitives: baffles, planks, a lay-in grid', () => {
+  it('every generator has an example that saves, a typical island and facts for the viewer', () => {
+    for (const id of Object.keys(GENERATORS)) {
+      const d = drawPrimitiveArea(example(id, id === 'parallel_open_cell' ? { mainPositions: [24], crossPositions: [24] } : {}), null)
+      expect(d.errors, id).toEqual([])
+      expect(d.pieces.length, id).toBeGreaterThan(0)
+      const facts = GENERATORS[id]!.facts(d.values, d)
+      expect(facts.components.length, id).toBeGreaterThan(3)
+      expect(facts.suspension.map(([k]) => k), id).toContain('Hanger spacing (max)')
+      for (const p of d.pieces) expect(GENERATORS[id]!.look[p.family], `${id} ${p.family}`).toBeDefined()
+    }
+  })
+
+  it('linear baffles: centred at 12" OC, 20\' lines in two 10\' pieces, every piece on its own hangers', () => {
+    const { laid, skus, hw } = cutList(example('linear_baffle', { hangerSpacing: 48 }), island('b', 0, 0, 240, 120))
+    expect(laid.blockers).toEqual([])
+    expect(skus).toEqual({ "Baffle 10'-0": 20 })
+    expect(hw).toEqual({ seams: 10, 'end-caps': 20, hangers: 80 })
+    expect(laid.totalLinearFeet).toBe(200)
+    // A first centreline and from-origin seams: full 12' pieces, the rest last.
+    const own = cutList(example('linear_baffle', { firstBaffle: 3, seams: 'from origin' }), island('b', 0, 0, 240, 120))
+    expect(own.skus).toEqual({ "Baffle 12'-0": 10, "Baffle 8'-0": 10 })
+    expect(cutList(example('linear_baffle', { spacing: 0.5 }), island('b', 0, 0, 240, 120)).laid.blockers[0]).toMatch(/spacing: 0.5 in is less than one baffle/)
+  })
+
+  it('planks: full rows with equal ripped edges, half stagger, a clip where each row crosses a carrier', () => {
+    const { laid, skus, hw } = cutList(example('plank_slat', { hangerSpacing: 48 }), island('p', 0, 0, 240, 100))
+    expect(laid.blockers).toEqual([])
+    // 100" at a 6-1/2" module: 14 full rows and two rows ripped to 4-1/4".
+    expect(skus["Plank ripped 8'-0 × 4-1/4in"]).toBe(4)
+    expect((skus["Plank 8'-0"] ?? 0) + (skus['Plank 48in'] ?? 0)).toBe(42)
+    expect(skus['Plank 48in']).toBe(14)
+    expect(hw['plank-clips']).toBe(16 * 6)
+    expect(hw['seams']).toBe(32)
+  })
+
+  it('lay-in grid: centred borders, panels count each and never add linear feet', () => {
+    const { laid, skus, hw } = cutList(example('panel_grid'), island('g', 0, 0, 220, 170))
+    expect(laid.blockers).toEqual([])
+    expect(skus['Panel 24 × 48in']).toBe(16)
+    expect(skus['Panel cut 14 × 37in']).toBe(4)
+    expect(skus["Main tee 12'-0"]).toBe(3)
+    expect(skus['Cross tee 48in']).toBe(18)
+    expect(skus['Cross tee cut 37in']).toBe(18)
+    expect(hw['hangers']).toBe(18)
+    const panels = laid.skus.filter((s) => s.family.startsWith('Panel'))
+    expect(panels.every((s) => s.linearFeet === 0 && s.panel === true)).toBe(true)
+    const linear = laid.skus.filter((s) => !s.family.startsWith('Panel')).reduce((t, s) => t + s.linearFeet, 0)
+    expect(laid.totalLinearFeet).toBeCloseTo(linear)
+    // From origin: full panels from the corner, the cut last.
+    const origin = cutList(example('panel_grid', { layout: 'from origin' }), island('g', 0, 0, 220, 170))
+    expect(origin.skus['Panel 24 × 48in']).toBe(27)
+    expect(origin.skus['Panel cut 4 × 26in']).toBe(1)
+  })
+
+  it('writes a fraction under an inch without a leading 0', () => {
+    expect(formatPieceLength(0.9375)).toBe('15/16in')
   })
 })

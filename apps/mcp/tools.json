@@ -1201,7 +1201,7 @@
         "properties": {
           "definition": {
             "type": "object",
-            "description": "For save_primitive: {name, generator:\"parallel_open_cell\", description?, parameters:{key:{default, required?, label?, help?}}}. Keys the generator does not take are refused; left-out keys keep the generator's defaults."
+            "description": "For save_primitive: {name, generator (parallel_open_cell, linear_baffle, plank_slat, panel_grid), description?, parameters:{key:{default, required?, label?, help?}}}. Keys the generator does not take are refused; left-out keys keep the generator's defaults."
           },
           "file": {
             "type": "string",
@@ -1249,7 +1249,7 @@
           },
           "generator": {
             "type": "string",
-            "description": "For describe_primitive without primitiveId: a generator's parameters and rules (default parallel_open_cell)."
+            "description": "For describe_primitive without primitiveId: a generator's parameters, rules and an example (parallel_open_cell default, linear_baffle, plank_slat, panel_grid)."
           },
           "file": {
             "type": "string",
@@ -3868,7 +3868,7 @@
           },
           "definition": {
             "type": "object",
-            "description": "For save_primitive: {name, generator:\"parallel_open_cell\", description?, parameters:{key:{default, required?, label?, help?}}}. Keys the generator does not take are refused; left-out keys keep the generator's defaults."
+            "description": "For save_primitive: {name, generator (parallel_open_cell, linear_baffle, plank_slat, panel_grid), description?, parameters:{key:{default, required?, label?, help?}}}. Keys the generator does not take are refused; left-out keys keep the generator's defaults."
           },
           "primitiveId": {
             "type": "string",
@@ -3880,7 +3880,7 @@
           },
           "generator": {
             "type": "string",
-            "description": "For describe_primitive without primitiveId: a generator's parameters and rules (default parallel_open_cell)."
+            "description": "For describe_primitive without primitiveId: a generator's parameters, rules and an example (parallel_open_cell default, linear_baffle, plank_slat, panel_grid)."
           },
           "primitive": {
             "type": "string",

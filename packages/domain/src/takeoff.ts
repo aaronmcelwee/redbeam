@@ -39,7 +39,7 @@ import {
 } from './specs.js'
 import { checkPatternRecipe, readPatternRecipe, slugOf, PATTERN_RECIPE_KEY, type ResolvedRecipe } from './patternRecipe.js'
 import { layoutPattern, type BuiltInGeometry, type PatternShape } from './patternEngine.js'
-import { layoutPrimitive, readScopePrimitive, PRIMITIVE_KEY, type PrimitiveLayout } from './primitives.js'
+import { GENERATORS, layoutPrimitive, readScopePrimitive, PRIMITIVE_KEY, type PrimitiveLayout } from './primitives.js'
 import { cassetteQuantities, layoutCassettes, readCassetteInputs, type CassetteLayout } from './cassettes.js'
 
 /**
@@ -965,7 +965,8 @@ export function calculatePrimitive(scope: Scope, markups: readonly Markup[], cal
   if (laid.blockers.length > 0) return { ...labelled, blockers: laid.blockers, primitive }
   const quantities: PieceQuantity[] = laid.skus.map((s) => ({
     itemKey: `pieces.${slugOf(s.sku)}`, label: s.sku, quantity: s.count, unit: 'EA', layer: 'Pieces',
-    lengthInches: s.lengthInches, linearFeet: s.linearFeet,
+    // A panel is counted each: its longer side, never linear feet.
+    lengthInches: s.lengthInches, ...(s.panel === true ? {} : { linearFeet: s.linearFeet }),
   }))
   quantities.push({ itemKey: 'pieces.total', label: 'Pieces, total', quantity: laid.totalPieces, unit: 'EA', layer: 'Pieces', detail: true })
   quantities.push({ itemKey: 'pieces.lf', label: 'Pieces, linear feet', quantity: laid.totalLinearFeet, unit: 'LF', layer: 'Pieces', detail: true })
@@ -974,7 +975,11 @@ export function calculatePrimitive(scope: Scope, markups: readonly Markup[], cal
   return {
     ...labelled,
     blockers: [],
-    shapes: shapes.map((sh) => ({ pageId: sh.pageId, layer: sh.family === 'Frame main' || sh.family === 'Frame end' ? 'frame' : 'pieces', layerIndex: sh.family.startsWith('Frame') ? 0 : sh.family === 'Main' ? 1 : 2, kind: 'polygon' as const, points: sh.points, cut: false })),
+    shapes: shapes.map((sh) => {
+      const look = GENERATORS[def.generator]?.look[sh.family]?.style
+      const layerIndex = look === 'frame' ? 0 : look === 'main' || look === 'panel' ? 1 : 2
+      return { pageId: sh.pageId, layer: look === 'frame' ? 'frame' : 'pieces', layerIndex, kind: 'polygon' as const, points: sh.points, cut: false }
+    }),
     quantities,
     primitive,
     confidence: draft ? 'unverified' : 'verified',

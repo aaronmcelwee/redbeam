@@ -784,6 +784,65 @@ const STEPS = [
     await page.waitForTimeout(300)
     return problems
   }],
+  ['primitive-gallery', async (page) => {
+    /*
+     * More than one system (Aaron, 2026-11-28): baffles, planks on carriers
+     * and a lay-in tee grid, each saved from its generator's example, laid
+     * over one room and opened in the viewer, so the viewer is shown to work
+     * for any primitive, not only Parallel Open Cell.
+     */
+    const problems = []
+    const act = (name, params) => page.evaluate(([a, b]) => window.__sweepAgent(null, 'invoke_ui_action', { action: a, ...b }), [name, params ?? {}])
+    await act('set_setting', { setting: 'beta.customPatterns', value: true })
+    await act('go_to_page', { page: 0 })
+    await act('set_page_scale', { presetId: 'arch-1-8', pages: [0] })
+    const prior = await page.locator('nav.crumbs .crumb.current').first().textContent().catch(() => null)
+    const systems = [
+      { generator: 'linear_baffle', label: 'BAF-1', size: { length: 240, width: 120 }, at: [0.6, 0.2], name: /Linear baffle/, sku: /^Baffle /, rects: 15 },
+      { generator: 'plank_slat', label: 'PLK-1', size: { length: 240, width: 100 }, at: [0.6, 0.45], name: /Linear plank/, sku: /^Plank /, rects: 40 },
+      { generator: 'panel_grid', label: 'ACT-1', size: { length: 220, width: 170 }, at: [0.6, 0.7], name: /Lay-in/, sku: /^Panel 24 × 48in$/, rects: 60 },
+    ]
+    for (const sys of systems) {
+      const about = await act('describe_primitive', { generator: sys.generator })
+      if (about.example === undefined) { problems.push(`primitive-gallery: describe_primitive has no example for ${sys.generator}`); continue }
+      const saved = await act('save_primitive', { definition: about.example })
+      if (saved.status !== 'draft') { problems.push(`primitive-gallery: ${sys.generator} did not save: ${JSON.stringify(saved).slice(0, 200)}`); continue }
+      const scope = await act('create_scope', { label: sys.label, primitive: saved.primitiveId, parameters: { hangerSpacing: 48 } })
+      if (typeof scope.scopeId !== 'string') { problems.push(`primitive-gallery: ${sys.label} scope failed: ${JSON.stringify(scope).slice(0, 200)}`); continue }
+      const [x, y] = sys.at
+      const w = sys.size.length / 12 * 0.007356, h = sys.size.width / 12 * 0.011367
+      const m = await act('create_markup', { kind: 'area', scopeId: scope.scopeId, rings: [[{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }]] })
+      await act('update_scope', { scopeId: scope.scopeId, areaParameters: { [m.id ?? m.markupId]: sys.size } })
+      await page.waitForTimeout(800)
+      const bom = await act('get_bom', { scopeId: scope.scopeId })
+      if (!(bom.lines ?? []).some((l) => sys.sku.test(l.label))) problems.push(`primitive-gallery: ${sys.label} BOM has no ${sys.sku} line: ${JSON.stringify((bom.lines ?? []).map((l) => l.label)).slice(0, 300)}`)
+      const root = page.locator('nav.crumbs button').first()
+      if (await root.count() > 0) await root.click()
+      await page.waitForTimeout(300)
+      await page.locator('.es-row', { hasText: sys.label }).first().click()
+      await page.waitForTimeout(500)
+      const setup = page.getByRole('button', { name: /^Setup/ }).first()
+      if (await setup.getAttribute('aria-expanded') !== 'true') await setup.click()
+      await page.waitForTimeout(400)
+      await page.getByRole('button', { name: 'View primitive' }).click()
+      await page.waitForTimeout(500)
+      const viewer = page.getByRole('dialog', { name: sys.name })
+      if (await viewer.count() === 0) { problems.push(`primitive-gallery: ${sys.label} opened no viewer`); continue }
+      if (await viewer.locator('.pv-svg rect').count() < sys.rects) problems.push(`primitive-gallery: ${sys.label} drew ${await viewer.locator('.pv-svg rect').count()} pieces`)
+      if (await viewer.locator('.pv-hanger').count() === 0) problems.push(`primitive-gallery: ${sys.label} drew no hangers`)
+      if (await viewer.locator('.pv-errors').count() > 0) problems.push(`primitive-gallery: ${sys.label} viewer shows errors: ${await viewer.locator('.pv-errors').textContent()}`)
+      if (await viewer.locator('.pv-kv dt').count() < 6) problems.push(`primitive-gallery: ${sys.label} viewer lists too few component facts`)
+      for (const p of await inspect(page)) problems.push(`primitive-gallery ${sys.label}: ${p}`)
+      await page.screenshot({ path: join(out, `${shotPrefix}primitive-gallery-${sys.generator}.png`) })
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(300)
+    }
+    if (await page.locator('nav.crumbs button').count() > 0) await page.locator('nav.crumbs button').first().click()
+    await page.waitForTimeout(300)
+    if (prior !== null) await page.locator('.es-row', { hasText: prior }).first().click()
+    await page.waitForTimeout(300)
+    return problems
+  }],
   /*
    * Clicking a markup in a scope's list, zoomed far in, has to land ON the
    * markup. It used to show the sheet's top-left corner at that zoom (Aaron,
