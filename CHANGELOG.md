@@ -4,16 +4,51 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.145 — 2026-11-29
 
-## 0.3.138 — 2026-11-27
-
-### Stored primitives: Parallel Open Cell as a cut list
+### Stored primitives: four ceiling systems as cut lists
 
 - **Products that keep their parameters (beta).** An agent can save a primitive, a named and versioned product with its own sizes and spacings, into your library. You approve each version once, in the scope's Setup, and later jobs start from it. A scope keeps the version it was made with, saved in the PDF.
 - **Parallel Open Cell, factory cut.** The first primitive takes the frame (mitred, square or none), main and cross centrelines, the longest factory piece and how seams fall. It lays every island out on its own, and one island can have its own spacing or exact size. The summary is the shop's cut list: one line per finished piece with its count and linear feet, a total, and seams, crossings and mitred corners. Change the longest piece and the pieces recut themselves.
 - **See what a primitive is built on.** View primitive, in the scope's Setup, draws any island to scale with its frame, mains, cross members, seams and hangers. Beside the drawing are the rules the primitive follows, every variable with its value and default and the islands that differ, the component sizes (member section, longest factory piece, largest and smallest opening, pieces per island) and the suspension (hanger spacing, first hanger from the end, hangers per island).
 - **Three more primitive systems.** Besides Parallel Open Cell, an agent can now store linear baffles (on-centre spacing, factory pieces with splices, end caps, every piece on its own hangers), linear planks on carriers (ripped edge rows, staggered end joints, a clip wherever a row crosses a carrier, perimeter trim) and lay-in panels in a tee grid (centred borders, main and cross tees, cut border tees, wall angle, hanger wires). Panels count each and never add to linear feet. The viewer draws each one with its own components and suspension.
 - **Clearer custom patterns.** A recipe that is refused now says which field and why. Hardware can count on several layers at once, and two hardware items with the same name no longer share one count. Layers with the same name show as one line. Members can run across the pattern, so one scope can hold both directions of a grid. Tiles no longer repeat each line as ", whole" when nothing was cut.
+
+## 0.3.144 — 2026-11-28
+
+### Claude and ChatGPT are told which PDF a call went to
+
+- **Two PDFs open, no file named.** When a chat had opened two PDFs and asked for something without saying which one, REDBEAM answered for the last one opened and said nothing. The answer now names the PDF it used and the other one the chat has open, so a reading from the wrong file is noticed.
+
+## 0.3.143 — 2026-11-27
+
+### A second trace on the same sheet starts sooner
+
+- **The sheet is drawn once.** To check a hatched ceiling against what is on the page, REDBEAM drew the sheet again for every trace an agent asked for. It now keeps that drawing while the agent stays on the sheet, which takes about a second and a half off each later trace of a dense sheet. The outlines are the same.
+
+
+## 0.3.142 — 2026-11-27
+
+### Agents follow the latest takeoff skill
+
+- **Spacing and scale checks are stricter.** Agents now check a sheet's scale against two written dimensions, one across and one down, and against a drawn bay, and tell you about any difference before giving quantities. Written bay sizes on lighting or power plans count as a second source for spacing, but are reported as plan-family, not as a detail.
+- **Layouts start from a drawn member.** Agents place the pattern origin on a drawn member rather than the area edge, skip an odd first bay, and check the far edge for drift, not just the count. Column notches are sized to the short runs drawn around the column.
+- **Better stock checks.** Agents try each stock length you name, read the full piece list, and reject any layout that leaves a piece under 2'-0".
+- **Questions get re-checked, and feedback is offered.** When you question a check, the agent works it out again from the drawings. At the end of a session it lists the REDBEAM problems it hit and any skill improvements, and sends only the ones you approve.
+
+## 0.3.141 — 2026-11-27
+
+### Suggest a skill improvement
+
+- **Ideas for how agents do takeoffs.** Settings › About now has **Suggest a skill improvement**, beside Report a bug (also in the prompt). Pick the skill (Takeoff, Intake, or Not sure), say what the agent should do differently, and why. It goes to the same place as a bug report and is queued for review; nothing changes in the skill until its owner approves.
+- **Agents can suggest too.** Claude and ChatGPT have a new tool to send a skill suggestion. They show you what they would send and send it only once you agree. At the end of a session they also list the REDBEAM problems they hit, so you can choose which to report.
+
+## 0.3.139 — 2026-11-27
+
+### Drawing colours: Dark, Dark gray, True black and Sepia
+
+- **Show the sheet dark or warm.** The zoom menu under the drawing and Settings › Drawing › Appearance now have Drawing colours: Normal, Dark, Dark gray, True black and Sepia. The dark ones turn the paper dark and the linework light, and keep the drawing's own colours recognisable, so a red line stays red. Sepia warms the paper and browns the ink. The thumbnails follow.
+- **Only the screen changes.** The PDF, saving, exports, printing and the pictures AI agents take keep the drawing's own colours. Your markups keep their scope colours in every mode, so they still match the sidebar.
 
 ## 0.3.136 — 2026-11-27
 
@@ -30,6 +65,7 @@ All are unsigned; SmartScreen will ask once.
 
 - **Settings no longer reset.** A switch such as the Custom patterns beta could turn itself back off after an update. A REDBEAM window opened before the change still held the old value and wrote it back the next time it saved anything. Each window now saves only the setting you changed and picks up changes made in other windows.
 - **A copy on disk.** Settings are also kept in a file in your Windows profile, so an update that closes REDBEAM straight after a change, or a reset of the built-in browser's storage, can no longer lose them.
+
 ## 0.3.133 — 2026-11-27
 
 ### A finished agent session stays finished

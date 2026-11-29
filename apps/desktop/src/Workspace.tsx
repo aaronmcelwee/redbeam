@@ -71,6 +71,7 @@ import { loadNoteStyles, saveNoteStyles, type NoteStyles } from './tools/noteSty
 import { NoteStrip, type NotePatch } from './shell/NoteStrip.js'
 import { SEED_SCOPES } from './seed.js'
 import { PageStrip } from './pages/PageStrip.js'
+import { isDrawingColors } from './drawingColors.js'
 import './shell/shell.css'
 import {
   DocumentTabStrip, FileList, Sidebar, SidebarTabs, TitleBar,
@@ -206,10 +207,10 @@ import {
 } from './report/report.js'
 import { RELEASES } from './whatsnew/changelogSource.js'
 import { noteFromAgent, noteStyle, refitLeaderText, roughMeasure } from './agents/agentNotes.js'
-import { reportForAgent, whatsNewForAgent } from './agents/appWide.js'
+import { reportForAgent, suggestForAgent, whatsNewForAgent } from './agents/appWide.js'
 import { APP_VERSION } from './update/updates.js'
 import { UpdateChip } from './update/UpdateChip.js'
-import { Glyph, Check, Compass, Minus, Plus, Trash2, Pentagon, Ruler, Highlighter, Copy, Duplicate, Crosshair, Eye, EyeOff, Bug, Sparkles } from './shell/icons.js'
+import { Glyph, Check, Compass, Minus, Plus, Trash2, Pentagon, Ruler, Highlighter, Copy, Duplicate, Crosshair, Eye, EyeOff, Bug, Lightbulb, Sparkles } from './shell/icons.js'
 import { defaultCornerOf, LAYOUT_KEYS, scopeLayout } from './layout/scopeLayout.js'
 import { LIGHT_HIDDEN_SETTINGS, LIGHT_PANELS, LIGHT_REACHES, lightCommands } from './light.js'
 import { SettingsStore, browserStorage, restoreFromFile as restoreSettingsFromFile } from './settings/store.js'
@@ -1056,14 +1057,26 @@ export default function Workspace({
    * when that report could not go, or when Shift+Enter asked for the form.
    * It opens over Settings as well as over the drawing.
    */
-  const [report, setReport] = useState<{ initial?: Partial<ReportDraft> } | null>(null)
+  const [report, setReport] = useState<{ initial?: Partial<ReportDraft>; mode?: 'skill' } | null>(null)
   const openReport = useCallback((initial?: Partial<ReportDraft>) => {
     setPaletteOpen(false)
     setReport(initial === undefined ? {} : { initial })
   }, [])
+  /** The same card, asking for an idea for a precon skill instead of a bug. */
+  const openSkillSuggestion = useCallback(() => {
+    setPaletteOpen(false)
+    setReport({ mode: 'skill' })
+  }, [])
   /** The drawing as it is on screen, for the report's picture. */
   const captureView = useCallback(
-    () => (rasterRef.current === null ? null : captureStage([rasterRef.current, overlayRef.current])),
+    () => {
+      if (rasterRef.current === null) return null
+      const el = stageRef.current
+      const ground = el === null ? '' : getComputedStyle(el).getPropertyValue('--rb-canvas').trim()
+      return ground === ''
+        ? captureStage([rasterRef.current, overlayRef.current])
+        : captureStage([rasterRef.current, overlayRef.current], 1600, ground)
+    },
     [],
   )
 
@@ -1508,7 +1521,11 @@ export default function Workspace({
     if (zoomShownTimer.current !== null) clearTimeout(zoomShownTimer.current)
     zoomShownTimer.current = setTimeout(() => { zoomShownTimer.current = null; setZoomShown(viewRef.current.zoom) }, 100)
     const t0 = performance.now()
-    const bg = surround()
+    // With drawing colours on, the surround comes from the stage behind the
+    // canvas, so the CSS filter recolours the sheet and nothing else.
+    const bg = prefsRef.current['viewer.drawingColors'] !== undefined && prefsRef.current['viewer.drawingColors'] !== 'normal'
+      ? 'transparent'
+      : surround()
     if (bg === undefined) v.paint(viewRef.current)
     else v.paint(viewRef.current, bg)
     const oc = overlayRef.current?.getContext('2d')
@@ -2863,6 +2880,7 @@ export default function Workspace({
       viewer.destroy()
       viewerRef.current = null
       fieldGeometryRef.current = null
+      fieldRenderRef.current = []
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docUrl, readerGen])
@@ -6017,6 +6035,13 @@ export default function Workspace({
    */
   const pageRotationsRef = useRef(new Map<string, Map<number, number>>())
   /** The last sheet an agent's trace_field read whole, so boxes inside it are not read again. */
+  /*
+   * The sheet as rendered for trace_field, by box and width, most recent
+   * last. Drawing it again was the largest part left of a repeat trace on
+   * a dense sheet (Heineken, 2026-11-27: 1.6 s of 3.6 s). The render leaves
+   * markups out, so only the sheet itself, its turn and the viewer key it.
+   */
+  const fieldRenderRef = useRef<{ viewer: Viewer; doc: string | null; page: number; turned: number; key: string; image: { data: Uint8Array; width: number; height: number; channels: 1 } }[]>([])
   const fieldGeometryRef = useRef<{ viewer: Viewer; doc: string | null; page: number; turned: number; width: number; height: number; clip: { x0: number; y0: number; x1: number; y1: number }; segments: Float32Array } | null>(null)
   const [rotationTick, setRotationTick] = useState(0)
 
@@ -7491,6 +7516,10 @@ export default function Workspace({
       out.height = raster.height
       const g = out.getContext('2d')
       if (!g) return null
+      // The raster is see-through around the sheet while drawing colours are
+      // on (the stage paints the surround), so the picture gets it here.
+      const ground = surround()
+      if (ground !== undefined) { g.fillStyle = ground; g.fillRect(0, 0, out.width, out.height) }
       g.drawImage(raster, 0, 0)
       if (overlay && params['overlay'] !== false) g.drawImage(overlay, 0, 0)
       return out.toDataURL('image/png')
@@ -9123,6 +9152,22 @@ export default function Workspace({
             },
           })
         }
+        /*
+         * An idea for a precon skill, as Settings › Suggest a skill
+         * improvement sends it: a "skill suggestion" issue the daily skill
+         * sync reviews. No picture; where the session was only when asked.
+         */
+        case 'suggest_skill_improvement': {
+          const agent = agentCtxRef.current.agent
+          const doc = documents.find((d) => d.id === activeDocId)
+          return suggestForAgent({
+            params, app: agent?.app ?? null, agentId: agent?.id ?? null,
+            where: whereLine([
+              projectName, doc === undefined ? null : (doc.displayName || doc.relativePath.split('/').pop()),
+              doc === undefined ? null : sheetLabelFor(ap.index),
+            ]),
+          })
+        }
         /* What changed in each release, as the What's new dialog shows it. */
         case 'whats_new':
           return whatsNewForAgent(params, RELEASES, APP_VERSION)
@@ -10082,15 +10127,29 @@ export default function Workspace({
             const cellGuess = extra.cellPoints ?? Math.max(FINE, Math.sqrt((fwPts * fhPts * 1.5) / 8_000_000))
             let image: { data: Uint8Array; width: number; height: number; channels: 1 } | undefined
             if (params['visual'] !== false) {
-              try {
-                const out = await v.renderRegion(box, Math.max(64, Math.round(fwPts / cellGuess)), { annots: false, overlay: false })
-                const px = out.canvas.getContext('2d')?.getImageData(0, 0, out.width, out.height)
-                if (px !== undefined) {
-                  const grey = new Uint8Array(out.width * out.height)
-                  for (let i = 0, j = 0; i < grey.length; i++, j += 4) grey[i] = (px.data[j]! * 299 + px.data[j + 1]! * 587 + px.data[j + 2]! * 114) / 1000
-                  image = { data: grey, width: out.width, height: out.height, channels: 1 }
-                }
-              } catch { image = undefined }
+              const widthPx = Math.max(64, Math.round(fwPts / cellGuess))
+              const key = `${box.x0},${box.y0},${box.x1},${box.y1},${widthPx},${pageSize.width},${pageSize.height}`
+              const kept = fieldRenderRef.current.filter((r) => r.viewer === v && r.doc === docIdRef.current && r.page === pageIdx && r.turned === turned)
+              const hit = kept.find((r) => r.key === key)
+              if (hit !== undefined) {
+                image = hit.image
+                fieldRenderRef.current = [...kept.filter((r) => r !== hit), hit]
+              } else {
+                try {
+                  const out = await v.renderRegion(box, widthPx, { annots: false, overlay: false })
+                  const px = out.canvas.getContext('2d')?.getImageData(0, 0, out.width, out.height)
+                  if (px !== undefined) {
+                    const grey = new Uint8Array(out.width * out.height)
+                    for (let i = 0, j = 0; i < grey.length; i++, j += 4) grey[i] = (px.data[j]! * 299 + px.data[j + 1]! * 587 + px.data[j + 2]! * 114) / 1000
+                    image = { data: grey, width: out.width, height: out.height, channels: 1 }
+                    // One sheet's renders, the oldest dropped past 96 MB of pixels.
+                    const next = [...kept, { viewer: v, doc: docIdRef.current, page: pageIdx, turned, key, image }]
+                    let bytes = next.reduce((n, r) => n + r.image.data.length, 0)
+                    while (next.length > 1 && bytes > 96 * 1024 * 1024) bytes -= next.shift()!.image.data.length
+                    fieldRenderRef.current = next
+                  }
+                } catch { image = undefined }
+              }
             }
             const angle = extra.angleDeg ?? num('angle')
             const T2 = performance.now()
@@ -12794,6 +12853,12 @@ export default function Workspace({
         run: () => openReport(),
       },
       {
+        id: 'suggest-skill', kind: 'command', title: 'Suggest a skill improvement…', icon: Lightbulb,
+        detail: 'An idea for how agents do takeoffs, reviewed before the skill changes',
+        keywords: ['skill', 'agent', 'claude', 'chatgpt', 'idea', 'suggestion', 'feedback', 'improve', 'precon', 'takeoff', 'intake'],
+        run: openSkillSuggestion,
+      },
+      {
         id: 'context-window', kind: 'command', title: 'New context window', detail: 'A second view on this project',
         keywords: ['window', 'second'], run: inContext(activeDoc?.relativePath),
       },
@@ -13485,7 +13550,7 @@ export default function Workspace({
   }, [
     documents, activeDocId, estimates, openEstimateId, scopes, shownScopeId, estimateScopes,
     pageIndex, pageCount, sheetLabelFor, goToPage, closeDocument, railPanel, workOpen, embeddedHidden, redbeamHidden, setMarkupVisibility,
-    openSearch, openSettings, openReport, refreshFiles, convertSheetAnnotations, closeProjectSavingTakeoff, saveTakeoffIntoDrawing, activeDocId, undoState, doUndo, doRedo, cal, applyPreset,
+    openSearch, openSettings, openReport, openSkillSuggestion, refreshFiles, convertSheetAnnotations, closeProjectSavingTakeoff, saveTakeoffIntoDrawing, activeDocId, undoState, doUndo, doRedo, cal, applyPreset,
     regionsOnThisSheet, removeRegion, createEstimate, renameEstimateBy, duplicateEstimate,
     deleteEstimateBy, projectName, pieces, markupsOnOpenDrawing, exportMarkedDrawing,
     createNamedScope, saveScope, duplicateScope, removeScopeBy, archivedScopes, restoreScope,
@@ -13773,6 +13838,7 @@ export default function Workspace({
             store={settings}
             onClose={() => setSettingsOpen(false)}
             onReportBug={() => openReport()}
+            onSuggestSkill={openSkillSuggestion}
             {...(settingsTarget !== null ? { initialSettingId: settingsTarget } : {})}
           />
         </div>
@@ -13881,7 +13947,7 @@ export default function Workspace({
           {/* Size comes from useStageSize, never from width/height props: the
               backing store must be device pixels while the CSS box is layout
               pixels, and a React-managed `width` would fight that. */}
-          <canvas ref={rasterRef} />
+          <canvas ref={rasterRef} className="rb-raster" />
           <canvas ref={overlayRef} />
           {light && quickView !== undefined && (
             <AgentCursors ref={cursorsRef} file={quickView.file} page={pageIndex} place={placeAgentPoint} />
@@ -14329,6 +14395,7 @@ export default function Workspace({
             where={whereLine([projectName, activeDoc === null ? null : nameOf(activeDoc), activeDoc === null ? null : sheetLabelFor(pageIndex)])}
             {...(activeDoc === null ? {} : { captureView })}
             initial={report.initial}
+            mode={report.mode}
           />
         )}
 
@@ -14532,6 +14599,10 @@ export default function Workspace({
               onZoom={setZoom}
               onZoomBox={armZoomBox}
               onRotate={(d) => { void rotateSheet(d) }}
+              drawingColors={{
+                value: isDrawingColors(prefs['viewer.drawingColors']) ? prefs['viewer.drawingColors'] : 'normal',
+                onPick: (v) => { settings.set('viewer.drawingColors', v) },
+              }}
               onFitPage={() => applyFit('page')}
               onFitWidth={() => applyFit('width')}
             />

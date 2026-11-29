@@ -252,8 +252,8 @@ test('the listed tools are lean: no catch-all, short shared inputs, and a size t
   }
   const bytes = JSON.stringify(listed).length
   // Not a cap on what tools may exist: a reminder to say it in fewer words. Raise it with a new tool, not with longer text.
-  // 0.3.138: +4 KB for the three stored-primitive tools.
-  assert.ok(bytes < 130_000, `tools/list is ${bytes} bytes`)
+  // 131 KB from 0.3.145: stored primitives (save/list/describe_primitive) after 0.3.141's suggest_skill_improvement.
+  assert.ok(bytes < 131_000, `tools/list is ${bytes} bytes`)
 })
 
 test('a batch fills in values from earlier answers', async () => {
