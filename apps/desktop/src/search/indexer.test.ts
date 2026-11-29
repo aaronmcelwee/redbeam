@@ -170,13 +170,20 @@ describe('indexProject', () => {
       "INSERT INTO pages(id, document_id, page_number, width_pdf_points, height_pdf_points, created_at, updated_at) VALUES('d1-p1','d1',1,3456,2592,'t','t')",
     )
     await db.run(
-      "INSERT INTO page_text(page_id, document_id, content, source, indexed_at) VALUES('d1-p1','d1','two','native','t')",
+      "INSERT INTO page_text(page_id, document_id, content, source, indexed_at) VALUES('d1-p1','d1','two','native+annots','t')",
     )
     const out = await indexProject({
       db, documents: [doc('d1', 'A-101.pdf')], resolveUrl: urlOf, releaseUrl: () => {},
       openDocument: fake.openDocument,
     })
     expect(out.indexedPages).toBe(2)
+    // A row read before annotation text was included is read again.
+    await db.run("UPDATE page_text SET source='native' WHERE page_id='d1-p1'")
+    const again = await indexProject({
+      db, documents: [doc('d1', 'A-101.pdf')], resolveUrl: urlOf, releaseUrl: () => {},
+      openDocument: fake.openDocument,
+    })
+    expect(again.indexedPages).toBe(1)
     expect((await textIndexCoverage(db, 'd1')).indexedPageCount).toBe(3)
   })
 
@@ -210,6 +217,6 @@ describe('indexProject', () => {
       openDocument: fake.openDocument,
     })
     const rows = await db.all<{ source: string }>('SELECT source FROM page_text')
-    expect(rows).toEqual([{ source: 'ocr-needed' }])
+    expect(rows).toEqual([{ source: 'ocr-needed+annots' }])
   })
 })

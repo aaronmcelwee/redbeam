@@ -35,7 +35,7 @@ import {
   type OutlineBackend,
   type PdfiumOutlineLike,
 } from './outline.js'
-import { extractPageText, type PageBox, type TextBackend } from './text.js'
+import { extractPageText, withAnnotationText, type PageBox, type TextBackend } from './text.js'
 import { extractPageAnnotations, type AnnotBackend, type AnnotPoint } from './annots.js'
 import { rotateFlatPoints, rotateNormBox, rotateNormPoint, wrapTurns } from './rotation.js'
 import { createPdfiumLinkBackend, extractPageLinks, type PageLink, type PdfiumLinkLike } from './links.js'
@@ -838,7 +838,11 @@ async function run(job: Job) {
     // the request that was waiting is rejected. Letting this throw would take
     // the scheduler's drain loop down with it and stall every queued tile.
     try {
-      const pt = extractPageText(textBackend(), entry.handle, job.page)
+      let pt = extractPageText(textBackend(), entry.handle, job.page)
+      // Text typed into FreeText annotations is part of the sheet for
+      // search and scale reading. A page whose annotations cannot be read
+      // keeps its drawn text.
+      try { pt = withAnnotationText(pt, extractPageAnnotations(annotBackend(), entry.handle, job.page)) } catch { /* drawn text only */ }
       const turns = turnsOf(entry.handle)
       if (turns !== 0) pt.runs = pt.runs.map((r) => rotateNormBox(r, turns))
       post({

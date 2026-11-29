@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findInPageText, pageForSheet, sheetKey, wordsOnPage } from './findText.js'
+import { findInPageText, foldDashes, pageForSheet, sheetKey, wordsOnPage } from './findText.js'
 
 // "SEE C-7 AND C-70" as PDFium would give it: one run per word.
 const text = 'SEE C-7 AND C-70\r\nDOOR TYPE'
@@ -87,5 +87,15 @@ describe('sheets by code', () => {
   it('says nothing rather than guess', () => {
     expect(pageForSheet(rows, 'A9')).toBeNull()
     expect(pageForSheet([{ page: 1, number: 'A-1' }, { page: 2, number: 'A1' }], 'a.1')).toBeNull()
+  })
+})
+
+describe('find_text dashes', () => {
+  it('finds SC-1 drawn with a non-breaking hyphen or an en dash, and boxes it', () => {
+    const text = 'SC‑1 and SC–1'
+    const runs = [{ start: 0, length: 4, x0: 0, y0: 0, x1: 0.1, y1: 0.1 }, { start: 5, length: 3, x0: 0.2, y0: 0, x1: 0.3, y1: 0.1 }, { start: 9, length: 4, x0: 0.4, y0: 0, x1: 0.5, y1: 0.1 }]
+    const found = findInPageText({ text, runs }, 'sc-1')
+    expect(found.map((m) => m.box.x0)).toEqual([0, 0.4])
+    expect(foldDashes('a−b—c')).toBe('a-b-c')
   })
 })

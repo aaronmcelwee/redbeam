@@ -21,7 +21,7 @@
  * exercised with a fake database and a fake worker.
  */
 import {
-  ensureDocumentAndPageStatements, hasFts5, pageIdFor, pageTextStatements, runBatch,
+  ensureDocumentAndPageStatements, hasFts5, isCurrentTextSource, pageIdFor, pageTextStatements, runBatch, textSourceFor,
   type DocumentRow, type SqlDriver, type SqlStatement,
 } from '@redbeam/store'
 import type { HeadlessDocument } from '../project/headlessDocument.js'
@@ -63,10 +63,11 @@ export interface IndexProjectOptions {
 
 /** Page ids of this document that already carry text. */
 async function indexedPages(db: SqlDriver, documentId: string): Promise<Set<string>> {
-  const rows = await db.all<{ page_id: string }>(
-    'SELECT page_id FROM page_text WHERE document_id = ?', [documentId],
+  const rows = await db.all<{ page_id: string; source: string | null }>(
+    'SELECT page_id, source FROM page_text WHERE document_id = ?', [documentId],
   )
-  return new Set(rows.map((r) => r.page_id))
+  // A row read before annotation text was included is read again.
+  return new Set(rows.filter((r) => isCurrentTextSource(r.source)).map((r) => r.page_id))
 }
 
 /**
@@ -134,7 +135,7 @@ export async function indexProject(opts: IndexProjectOptions): Promise<IndexOutc
           const pt = await opened.text(page)
           pending.push(...pageTextStatements({
             pageId, documentId: doc.id, content: pt.text,
-            source: pt.scanned ? 'ocr-needed' : 'native',
+            source: textSourceFor(pt.scanned),
           }, fts))
           pendingPages++
           if (pendingPages >= PAGES_PER_COMMIT) await flush()

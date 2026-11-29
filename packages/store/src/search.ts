@@ -204,6 +204,17 @@ export interface PageTextRecord {
   source?: string
 }
 
+/**
+ * `page_text.source` for text read with FreeText annotation text included
+ * (0.3.138). Rows written before say 'native' or 'ocr-needed': they miss
+ * text typed into annotations, so they are read again, and search does not
+ * rule a sheet out on them.
+ */
+export const TEXT_SOURCE = { text: 'native+annots', none: 'ocr-needed+annots' } as const
+export const textSourceFor = (scanned: boolean): string => (scanned ? TEXT_SOURCE.none : TEXT_SOURCE.text)
+export const isCurrentTextSource = (source: string | null | undefined): boolean =>
+  source === TEXT_SOURCE.text || source === TEXT_SOURCE.none
+
 const nowIso = () => new Date().toISOString()
 
 /**

@@ -117,6 +117,9 @@ export function splitSheetTitle(raw: string): { number: string; title: string } 
   return { number: code, title: (m?.[2] ?? '').trim() }
 }
 
+/** Letters and figures both, as a sheet number has: "ID-201", "A1.203", not "700". */
+const codeLike = (n: string): boolean => /[A-Z]/i.test(n) && /\d/.test(n) && !/\s/.test(n)
+
 /** Depth-first walk, parents before children. */
 function walk(nodes: SheetOutlineNode[], visit: (n: SheetOutlineNode, depth: number) => void, depth = 0): void {
   for (const n of nodes) {
@@ -195,13 +198,25 @@ export function buildSheetIndex(input: SheetIndexInput): SheetGroup[] {
     if (!titleFor.has(n.page)) titleFor.set(n.page, n.title)
   })
 
+  /*
+   * A bookmark's leading word is a sheet number only when it changes from
+   * sheet to sheet. 700 Bay St. bookmarked its four sheets "700 BAY ST ...",
+   * and every sheet was named "700" over the ID-201 to ID-204 its title
+   * blocks read (issue #193). So a number every bookmarked sheet shares is
+   * not one, and a bare figure gives way to a code read off the sheet.
+   */
+  const outlineNumbers = new Map<number, string>()
+  for (const [page, t] of titleFor) outlineNumbers.set(page, splitSheetTitle(t).number.toUpperCase())
+  const shared = outlineNumbers.size >= 2 && new Set(outlineNumbers.values()).size === 1
   const rowFor = (page: number): SheetRow => {
     const named = namedRow(page, input)
     if (named !== null) return named
     const t = titleFor.get(page)
     if (t === undefined) return fallbackRow(page, input)
     const split = splitSheetTitle(t)
-    if (split.number === '') return fallbackRow(page, input)
+    if (split.number === '' || shared) return fallbackRow(page, input)
+    const read = splitSheetTitle(input.labels[page] ?? '').number
+    if (!codeLike(split.number) && codeLike(read)) return fallbackRow(page, input)
     return { page, number: split.number, title: split.title, ...markingsOf(page, input) }
   }
 
@@ -424,10 +439,13 @@ export function isOrdinalLabel(label: string | null | undefined): boolean {
 export function mergeSheetLabels(
   own: ReadonlyArray<string | null>, derived: ReadonlyArray<string | null>, pageCount: number,
 ): Array<string | null> {
+  // A label every page shares is the set's, not a sheet's (issue #193).
+  const given = own.slice(0, pageCount).filter((o) => !isOrdinalLabel(o)).map((o) => o!.trim().toUpperCase())
+  const shared = given.length >= 2 && given.length === pageCount && new Set(given).size === 1
   const out: Array<string | null> = []
   for (let i = 0; i < pageCount; i++) {
     const o = own[i] ?? null
-    out.push(!isOrdinalLabel(o) ? o : (derived[i] ?? o))
+    out.push(!shared && !isOrdinalLabel(o) ? o : (derived[i] ?? o))
   }
   return out
 }

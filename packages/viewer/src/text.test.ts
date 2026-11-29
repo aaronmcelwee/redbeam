@@ -5,6 +5,7 @@ import {
   findRanges,
   normalizeBox,
   runsForRanges,
+  withAnnotationText,
   type PageBox,
   type TextBackend,
 } from './text.js'
@@ -237,5 +238,36 @@ describe('findRanges / runsForRanges', () => {
     const picked = runsForRanges(runs, findRanges(text, 'PLAN'))
     expect(picked).toHaveLength(1)
     expect(text.slice(picked[0]!.start, picked[0]!.start + picked[0]!.length)).toBe('PLAN')
+  })
+})
+
+describe('withAnnotationText', () => {
+  const page = { page: 0, text: 'A-101', runs: [{ start: 0, length: 5, x0: 0, y0: 0, x1: 0.1, y1: 0.02 }], box: { left: 0, bottom: 0, right: 100, top: 100 }, charCount: 5, scanned: false, ms: 0 }
+  const rect = { x0: 0.5, y0: 0.8, x1: 0.7, y1: 0.84 }
+
+  it('adds FreeText words with boxes inside the annotation, line by line', () => {
+    const out = withAnnotationText(page, [{ subtypeName: 'FreeText', rect, contents: 'SCALE: 1 : 50\r\nSC-1', name: '' }])
+    expect(out.text).toBe('A-101\nSCALE: 1 : 50\nSC-1')
+    const words = out.runs.slice(1).map((r) => out.text.slice(r.start, r.start + r.length))
+    expect(words).toEqual(['SCALE:', '1', ':', '50', 'SC-1'])
+    for (const r of out.runs.slice(1)) {
+      expect(r.x0).toBeGreaterThanOrEqual(0.5); expect(r.x1).toBeLessThanOrEqual(0.7 + 1e-9)
+    }
+    expect(out.runs[1]!.y1).toBeCloseTo(0.82)
+    expect(out.runs[5]!.y0).toBeCloseTo(0.82)
+  })
+
+  it("leaves out other subtypes, empty text and REDBEAM's own markups", () => {
+    const out = withAnnotationText(page, [
+      { subtypeName: 'Square', rect, contents: '12 sf', name: '' },
+      { subtypeName: 'FreeText', rect, contents: '  ', name: '' },
+      { subtypeName: 'FreeText', rect, contents: 'SC-1 ACT', name: 'RBABCDEFGHIJKLMN' },
+    ])
+    expect(out).toBe(page)
+  })
+
+  it('makes a page with only annotation text searchable rather than scanned', () => {
+    const blank = { ...page, text: '', runs: [], charCount: 0, scanned: true }
+    expect(withAnnotationText(blank, [{ subtypeName: 'FreeText', rect, contents: 'SC-1', name: 'x' }]).scanned).toBe(false)
   })
 })

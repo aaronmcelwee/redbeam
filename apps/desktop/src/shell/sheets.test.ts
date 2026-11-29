@@ -424,3 +424,22 @@ describe('sheet names for the rest of the set (round 3 #8)', () => {
     expect(mergeSheetLabels(['A1.0 PLAN', '34', null], ['X', 'A4.1 RCP', 'A4.2 RCP'], 3)).toEqual(['A1.0 PLAN', 'A4.1 RCP', 'A4.2 RCP'])
   })
 })
+
+describe('a number every sheet shares is not a sheet number (issue #193)', () => {
+  const read = ['ID-201 REFLECTED CEILING PLAN', 'ID-202 CEILING DETAILS', 'ID-203 SECTIONS', 'ID-204 ISLAND DETAILS']
+  it('names 700 Bay St. sheets from their title blocks, not the address in the bookmarks', () => {
+    const outline = [0, 1, 2, 3].map((p) => leaf(`700 BAY ST. - CEILING REVIEW ${p + 1}`, p))
+    const rows = buildSheetIndex(base({ pageCount: 4, shape: 'per-sheet', outline, labels: read })).flatMap((g) => g.rows)
+    expect(rows.map((r) => r.number)).toEqual(['ID-201', 'ID-202', 'ID-203', 'ID-204'])
+    expect(rows[0]!.title).toBe('REFLECTED CEILING PLAN')
+  })
+  it('a bare figure in one bookmark gives way to a code read off that sheet', () => {
+    const outline = [leaf('700 BAY ST', 0), leaf('A-102 PLAN', 1)]
+    const rows = buildSheetIndex(base({ pageCount: 2, shape: 'per-sheet', outline, labels: ['A-101 PLAN', null] })).flatMap((g) => g.rows)
+    expect(rows.map((r) => r.number)).toEqual(['A-101', 'A-102'])
+  })
+  it('a page label every page shares gives way to what the sheets read', () => {
+    expect(mergeSheetLabels(['700 BAY', '700 BAY', '700 BAY'], ['ID-201', 'ID-202', null], 3)).toEqual(['ID-201', 'ID-202', '700 BAY'])
+    expect(mergeSheetLabels(['A-1', 'A-2'], ['X', 'Y'], 2)).toEqual(['A-1', 'A-2'])
+  })
+})

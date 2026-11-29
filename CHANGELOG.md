@@ -4,6 +4,15 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.146 — 2026-11-29
+
+### Agent tools: notes found, folders made, sheet numbers read right
+
+- **Text typed into a note is searchable.** Words in a PDF's FreeText notes now join the sheet's text, so find_text and the sheet list see them. Sheets indexed before this are read again once.
+- **Dashes match.** find_text treats a hyphen, an en dash and an em dash as the same character, so "A-101" finds "A–101".
+- **Copies and exports go anywhere.** save_copy and exports make any folder on the path that is not there yet.
+- **A project number is not a sheet number.** A number that every sheet's bookmark shares is no longer taken as the sheet number.
+
 ## 0.3.145 — 2026-11-29
 
 ### Stored primitives: four ceiling systems as cut lists

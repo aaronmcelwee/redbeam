@@ -29,7 +29,7 @@ import {
   listEstimates, createEstimate as createEstimateRow, listEstimateScopeIds,
   estimateDocuments, addScopeToEstimate,
   upsertScope, setScopeArchived, logActivity, type SqlDriver,
-  pageIdFor, pageNumberFrom, rotatePageData, searchProjectText, indexPageText, textIndexCoverage,
+  pageIdFor, pageNumberFrom, rotatePageData, searchProjectText, indexPageText, isCurrentTextSource, textIndexCoverage, textSourceFor,
   type DocumentRow, type SearchHit, type NormBox,
   UndoStack, PERSON as UNDO_PERSON, createMarkup as cmdCreate, removeMarkup as cmdRemove,
   editGeometry as cmdEditGeometry, editAnnotColor as cmdEditAnnotColor, editContent as cmdEditContent, setCalibration as cmdCalibrate, batch as cmdBatch,
@@ -163,7 +163,7 @@ import { pageIndexOf as pageIndexOfId } from './export/snapshotPlan.js'
 import { takeoffFor } from './export/estimatePackage.js'
 import { estimatePdfInWorker } from './export/estimatePdfInWorker.js'
 import { indexProject, type IndexProgress } from './search/indexer.js'
-import { findInPageText, pageForSheet, wordsOnPage, type TextMatch } from './search/findText.js'
+import { findInPageText, foldDashes, pageForSheet, wordsOnPage, type TextMatch } from './search/findText.js'
 import type { PageText } from '@redbeam/viewer'
 import { detectPattern, linesFromSegments, measurePoints } from './search/measure.js'
 import { describeAllProducts, describeProduct, measuresAsText, missingKeys, spacingSourceFlag, unknownSpecKeys } from './agent/products.js'
@@ -2203,7 +2203,7 @@ export default function Workspace({
             pageId: pageIdFor(docId, sweepPage),
             documentId: docId,
             content: pt.text,
-            source: pt.scanned ? 'ocr-needed' : 'native',
+            source: textSourceFor(pt.scanned),
           }).catch(() => undefined)
         } catch {
           // One unreadable sheet is not a reason to stop reading the rest.
@@ -2489,7 +2489,7 @@ export default function Workspace({
     const db = dbRef.current
     if (!db || scan !== 'done' || documents.length === 0 || !isTauri()) return
     let cancelled = false
-    const key = `redbeam.indexed.v1:${projectPath}`
+    const key = `redbeam.indexed.v2:${projectPath}`
     const fingerprintOf = new Map(documents.map((d) => [d.id, d.contentFingerprint ?? '']))
     let done: Record<string, string> = {}
     try { done = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, string> } catch { done = {} }
@@ -2553,7 +2553,7 @@ export default function Workspace({
         pageId,
         documentId: docId,
         content: pt.text,
-        source: pt.scanned ? 'ocr-needed' : 'native',
+        source: textSourceFor(pt.scanned),
       })
       if (!cancelled) setTextNote(null)
     }).catch((err) => {
@@ -7794,11 +7794,15 @@ export default function Workspace({
           const db = dbRef.current
           if (db !== null) {
             try {
-              const rows = await db.all<{ page_id: string; hit: number }>(
-                'SELECT page_id, instr(lower(content), lower(?)) > 0 AS hit FROM page_text WHERE document_id = ?',
-                [query, activeDocId],
+              const rows = await db.all<{ page_id: string; content: string; source: string | null }>(
+                'SELECT page_id, content, source FROM page_text WHERE document_id = ?',
+                [activeDocId],
               )
-              const known = new Map(rows.map((r) => [r.page_id, r.hit !== 0]))
+              // Matched as findInPageText matches (dashes folded, case aside),
+              // and only rows read with annotation text can rule a sheet out.
+              const needle = foldDashes(query).toLowerCase()
+              const known = new Map(rows.filter((r) => isCurrentTextSource(r.source))
+                .map((r) => [r.page_id, foldDashes(r.content).toLowerCase().includes(needle)]))
               candidates = wanted.filter((sweepPage) => known.get(pageIdFor(activeDocId, sweepPage)) !== false)
             } catch { candidates = wanted }
           }

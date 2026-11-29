@@ -100,7 +100,8 @@ describe('the sheet index', () => {
       labels: [null, null, null],
       named: [{ number: 'IX0510', title: 'INDEX OF DRAWINGS' }, null, { number: 'A3001', title: 'OVERALL SITE PLAN' }],
     })
-    expect(groups[0]!.rows.map((r) => r.number)).toEqual(['IX0510', 'EWR-154.945', 'A3001'])
+    // The project number every bookmark shares is not page 2's sheet number (issue #193).
+    expect(groups[0]!.rows.map((r) => r.number)).toEqual(['IX0510', 'Page 2', 'A3001'])
   })
 })
 

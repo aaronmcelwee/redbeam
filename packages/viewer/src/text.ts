@@ -262,6 +262,59 @@ export function extractPageText(
   }
 }
 
+// ---------------------------------------------------- annotation text --
+
+/** What `withAnnotationText` reads from an annotation. */
+export interface TextAnnotation {
+  subtypeName: string
+  rect: NormBox
+  contents: string
+  name: string
+}
+
+/** REDBEAM's own exported markups carry an /NM of "RB" and 14 capitals. */
+const REDBEAM_NM = /^RB[A-Z]{14}$/
+
+/**
+ * Add the text typed into FreeText annotations (callouts, text boxes,
+ * Bluebeam's typewriter text) to a page's text layer. A CAD export or a
+ * marked-up set often carries its title-block scale, sheet number or tags
+ * only as annotations, which PDFium's text page never sees, so search,
+ * read_scale and sheet names missed them (issues #191, #192).
+ *
+ * Each annotation is appended after a line break, one run per word, the words
+ * laid across the annotation's box line by line in proportion to their length.
+ * REDBEAM's own markups are left out: their text is the takeoff, not the sheet.
+ */
+export function withAnnotationText(pt: PageText, annots: readonly TextAnnotation[]): PageText {
+  let text = pt.text
+  const runs = [...pt.runs]
+  let added = false
+  for (const a of annots) {
+    if (a.subtypeName !== 'FreeText' || REDBEAM_NM.test(a.name)) continue
+    const lines = a.contents.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter((l) => l !== '')
+    if (lines.length === 0) continue
+    const { x0, y0, x1, y1 } = a.rect
+    const lh = (y1 - y0) / lines.length
+    lines.forEach((line, li) => {
+      text += '\n'
+      const base = text.length
+      text += line
+      const w = (x1 - x0) / Math.max(1, line.length)
+      for (const m of line.matchAll(/\S+/g)) {
+        const at = m.index ?? 0
+        runs.push({
+          start: base + at, length: m[0].length,
+          x0: x0 + at * w, x1: x0 + (at + m[0].length) * w,
+          y0: y0 + li * lh, y1: y0 + (li + 1) * lh,
+        })
+      }
+    })
+    added = true
+  }
+  return added ? { ...pt, text, runs, scanned: false } : pt
+}
+
 // ------------------------------------------------------------- local find --
 
 export interface FoundRange {
