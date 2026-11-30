@@ -532,7 +532,7 @@ export interface ForeignAnnot {
    * dimension, a stamp), held where it is and drawn by the PDF; its ring is
    * its /Rect.
    */
-  kind: 'area' | 'polyline' | 'annot'
+  kind: 'area' | 'polyline' | 'count' | 'annot'
   /** Normalized like `RedbeamAnnot.rings`: the outline, then each cutout. */
   rings: Array<Array<{ x: number, y: number }>>
   color: string | null
@@ -540,6 +540,14 @@ export interface ForeignAnnot {
   label: string
   contents: string
   author: string
+  /** The Bluebeam layer (optional content group) it is drawn on, or ''. */
+  layer: string
+  /** True for a Bluebeam measurement (area, length, count); false for a plain shape. */
+  measured: boolean
+  /** A plain shape's outline as takeoff would have it, for sorting it into a scope later. */
+  outline?: { kind: 'area' | 'polyline', rings: Array<Array<{ x: number, y: number }>> }
+  /** For one point of a count with several: which, so each point has its own key. */
+  part?: number
   /** For `annot`: its appearance's box and matrix and fill opacity, for a recolour on screen. */
   ap?: { bbox: number[], matrix: number[] | null, alpha: number } | null
   /** The sheet's size in points as displayed, for a page row. */
@@ -578,6 +586,12 @@ export interface SheetEmbedReading {
    * takes in as its own markups when the drawing opens (`adoptForeignAnnots`).
    */
   adoptable: ForeignAnnot[]
+  /**
+   * The scales another app (Revu) wrote on its sheets: its viewports. Used
+   * on a sheet REDBEAM has no scale for, so a set calibrated in Bluebeam
+   * measures here without calibrating it again.
+   */
+  foreignScales?: Array<{ pageIndex: number, width: number, height: number, scales: SheetScale[] }>
   /**
    * REDBEAM annotations are on the sheet but no copy of the slice is. Some
    * editor saved the file and dropped REDBEAM's private data; the markups it
@@ -650,8 +664,30 @@ function feetPerPointOf(holder: PDFDict): number | null {
   return c instanceof PDFNumber && c.asNumber() > 0 && unit === 'ft' ? c.asNumber() : null
 }
 
-/** REDBEAM's own viewports on a page: its page scale and its scale regions. */
-function scalesOn(page: PDFPage, box: PageBox, rotation: number): SheetScale[] {
+/** Feet in one of the units a measure dictionary may count in. */
+const FEET_PER_UNIT: Record<string, number> = {
+  ft: 1, "'": 1, in: 1 / 12, '"': 1 / 12, yd: 3, mi: 5280,
+  m: 1 / 0.3048, cm: 1 / 30.48, mm: 1 / 304.8, km: 1000 / 0.3048,
+}
+
+/** Feet per point from any app's /Measure: its first /X number format, in whatever unit it counts. */
+function anyFeetPerPointOf(holder: PDFDict): number | null {
+  const m = holder.lookup(PDFName.of('Measure'))
+  if (!(m instanceof PDFDict)) return null
+  const x = m.lookup(PDFName.of('X'))
+  const first = x instanceof PDFArray ? x.lookup(0) : null
+  if (!(first instanceof PDFDict)) return null
+  const c = first.lookup(PDFName.of('C'))
+  const per = FEET_PER_UNIT[textOf(first, 'U').trim().toLowerCase()]
+  return c instanceof PDFNumber && c.asNumber() > 0 && per !== undefined ? c.asNumber() * per : null
+}
+
+/**
+ * The viewports on a page: REDBEAM's own (its page scale and its scale
+ * regions), or, with `foreign`, everyone else's. A foreign viewport covering
+ * nearly the whole sheet is the sheet's scale; a smaller one is a region.
+ */
+function scalesOn(page: PDFPage, box: PageBox, rotation: number, whose: 'ours' | 'foreign' = 'ours'): SheetScale[] {
   const vps = page.node.lookup(PDFName.of('VP'))
   if (!(vps instanceof PDFArray)) return []
   const out: SheetScale[] = []
@@ -659,6 +695,18 @@ function scalesOn(page: PDFPage, box: PageBox, rotation: number): SheetScale[] {
     const vp = vps.lookup(i)
     if (!(vp instanceof PDFDict)) continue
     const name = textOf(vp, 'Name')
+    if (whose === 'foreign') {
+      if (name.startsWith('REDBEAM')) continue
+      const feetPerPoint = anyFeetPerPointOf(vp)
+      const b = numsOf(vp, 'BBox')
+      if (feetPerPoint === null || b.length !== 4 || !b.every(Number.isFinite)) continue
+      const c0 = fromUserSpace({ x: b[0]!, y: b[1]! }, box, rotation)
+      const c1 = fromUserSpace({ x: b[2]!, y: b[3]! }, box, rotation)
+      const rect = { x0: Math.max(0, Math.min(c0.x, c1.x)), y0: Math.max(0, Math.min(c0.y, c1.y)), x1: Math.min(1, Math.max(c0.x, c1.x)), y1: Math.min(1, Math.max(c0.y, c1.y)) }
+      const whole = (rect.x1 - rect.x0) * (rect.y1 - rect.y0) >= 0.9
+      out.push({ feetPerPoint, rect: whole ? null : rect, label: name === 'Viewport' ? '' : name })
+      continue
+    }
     if (!name.startsWith('REDBEAM')) continue
     const feetPerPoint = feetPerPointOf(vp)
     if (feetPerPoint === null) continue
@@ -715,14 +763,79 @@ function annotRectRing(a: PDFDict): number[] | null {
   return [r[0], r[1], r[2], r[1], r[2], r[3], r[0], r[3]]
 }
 
+/**
+ * A Bluebeam measurement: what Revu's measure tools write (an /IT naming a
+ * dimension, or a /Measure of its own). Anything else, a plain rectangle or
+ * polygon or line, is a markup somebody drew to point at something.
+ *
+ * Aaron, 2026-11-30: coloured rectangles that "denote sections of a
+ * specification package" came in as areas, and the sheet asked for a scale
+ * it did not have and did not need. Only measurements are takeoff; a plain
+ * shape stays Bluebeam's, drawn as Bluebeam drew it, until somebody sorts a
+ * group of them into a scope on purpose.
+ */
+function isMeasurement(a: PDFDict): boolean {
+  const it = a.lookup(PDFName.of('IT'))
+  if (it instanceof PDFName && /Dimension$/.test(it.decodeText())) return true
+  return a.lookup(PDFName.of('Measure')) instanceof PDFDict
+}
+
+/**
+ * A Bluebeam count: its subject says so, or its /MeasurementTypes carries the
+ * Count bit (8192). Each of its points is one thing counted.
+ */
+function isCount(a: PDFDict): boolean {
+  const bits = a.lookup(PDFName.of('MeasurementTypes'))
+  if (bits instanceof PDFNumber && (bits.asNumber() & 8192) !== 0) return true
+  return /\bcount\b/i.test(textOf(a, 'Subj')) && (isMeasurement(a) || /measurement/i.test(textOf(a, 'Subj')))
+}
+
+/** The points a count annotation counts, user space: its vertices, else the middle of its box. */
+function countPoints(a: PDFDict): number[] {
+  const v = vertsOf(a)
+  if (v.length >= 2 && v.length % 2 === 0 && v.every(Number.isFinite)) return v
+  const r = rectOf(a)
+  return r === null ? [] : [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]
+}
+
+/** The name of the layer (optional content group) an annotation is drawn on, or ''. */
+function layerOf(a: PDFDict): string {
+  const oc = a.lookup(PDFName.of('OC'))
+  if (!(oc instanceof PDFDict)) return ''
+  const name = textOf(oc, 'Name')
+  if (name !== '') return name
+  // A membership dictionary: the first group it names.
+  const groups = oc.lookup(PDFName.of('OCGs'))
+  const first = groups instanceof PDFArray ? groups.lookup(0) : groups
+  return first instanceof PDFDict ? textOf(first, 'Name') : ''
+}
+
 /** What a foreign annotation becomes in REDBEAM, and its user-space outline; null to leave it. */
-function adoptShape(a: PDFDict): { kind: 'area' | 'polyline' | 'annot', flat: number[] } | null {
+interface AdoptedShape { kind: 'area' | 'polyline' | 'count' | 'annot', flat: number[], outline?: { kind: 'area' | 'polyline', flat: number[] } }
+
+function adoptShape(a: PDFDict): AdoptedShape | null {
   if (textOf(a, 'NM') === '') return null
   const held = (): { kind: 'annot', flat: number[] } | null => {
     const ring = annotRectRing(a)
     return ring === null ? null : { kind: 'annot', flat: ring }
   }
   if (isCloud(a)) return held()
+  if (isCount(a)) {
+    const pts = countPoints(a)
+    return pts.length >= 2 ? { kind: 'count', flat: pts } : held()
+  }
+  const shape = takeoffShape(a, held)
+  // A plain shape is not takeoff: held, keeping its outline for the day somebody sorts it into a scope.
+  if (!isMeasurement(a)) {
+    const h = held()
+    return h !== null && shape !== null && shape.kind !== 'annot' && shape.kind !== 'count'
+      ? { ...h, outline: { kind: shape.kind, flat: shape.flat } } : h
+  }
+  return shape
+}
+
+/** The area or length an annotation's outline makes, measurement or not; held when it makes neither. */
+function takeoffShape(a: PDFDict, held: () => { kind: 'annot', flat: number[] } | null): AdoptedShape | null {
   const subtype = subtypeOf(a)
   const intent = (() => { const it = a.lookup(PDFName.of('IT')); return it instanceof PDFName ? it.decodeText() : '' })()
   if (subtype === 'Polygon') {
@@ -788,6 +901,7 @@ function readDoc(doc: PDFDocument): SheetEmbedReading {
   const sheets: SheetFacts[] = []
   let foreignAnnots = 0
   const adoptable: ForeignAnnot[] = []
+  const foreignScales: NonNullable<SheetEmbedReading['foreignScales']> = []
   doc.getPages().forEach((page, pageIndex) => {
     const box = page.getCropBox() as PageBox
     const rotation = page.getRotation().angle
@@ -807,14 +921,26 @@ function readDoc(doc: PDFDocument): SheetEmbedReading {
         const shape = adoptShape(a)
         if (shape !== null) {
           const turned = Math.abs(Math.round(rotation / 90)) % 2 === 1
-          adoptable.push({
-            pageIndex, nm: textOf(a, 'NM'), key: textOf(a, 'NM'), subtype: subtypeOf(a), kind: shape.kind,
-            rings: [toRing(shape.flat), ...(shape.kind === 'area' ? cutoutsOf(a).filter((c) => c.length >= 6 && c.every(Number.isFinite)).map(toRing) : [])],
+          const common = {
+            pageIndex, nm: textOf(a, 'NM'), key: textOf(a, 'NM'), subtype: subtypeOf(a),
             color: shape.kind === 'annot' ? hexOf(annotColor(a)) : colorOf(a), subject: textOf(a, 'Subj'), label: textOf(a, 'Label'),
-            contents: textOf(a, 'Contents'), author: textOf(a, 'T'),
-            ...(shape.kind === 'annot' ? { ap: appearanceInfo(a) } : {}),
+            contents: textOf(a, 'Contents'), author: textOf(a, 'T'), layer: layerOf(a), measured: isMeasurement(a) || shape.kind === 'count',
             width: turned ? box.height : box.width, height: turned ? box.width : box.height,
-          })
+          }
+          if (shape.kind === 'count') {
+            // One markup per thing counted: a count of twelve is twelve points.
+            const pts = shape.flat.length / 2
+            for (let i = 0; i < pts; i++) {
+              adoptable.push({ ...common, kind: 'count', rings: [toRing(shape.flat.slice(i * 2, i * 2 + 2))], ...(pts > 1 ? { part: i } : {}) })
+            }
+          } else {
+            adoptable.push({
+              ...common, kind: shape.kind,
+              rings: [toRing(shape.flat), ...(shape.kind === 'area' ? cutoutsOf(a).filter((c) => c.length >= 6 && c.every(Number.isFinite)).map(toRing) : [])],
+              ...(shape.kind === 'annot' ? { ap: appearanceInfo(a) } : {}),
+              ...(shape.outline === undefined ? {} : { outline: { kind: shape.outline.kind, rings: [toRing(shape.outline.flat)] } }),
+            })
+          }
         }
         continue
       }
@@ -856,6 +982,8 @@ function readDoc(doc: PDFDocument): SheetEmbedReading {
     }
     const scales = scalesOn(page, box, rotation)
     const turned = Math.abs(Math.round(rotation / 90)) % 2 === 1
+    const theirs = scalesOn(page, box, rotation, 'foreign')
+    if (theirs.length > 0) foreignScales.push({ pageIndex, width: turned ? box.height : box.width, height: turned ? box.width : box.height, scales: theirs })
     const facts = { width: turned ? box.height : box.width, height: turned ? box.width : box.height, scales }
     allSheets.push(facts)
     if (redbeamAnnots.length > oursBefore || scales.length > 0) sheets.push({ pageIndex, ...facts })
@@ -865,6 +993,8 @@ function readDoc(doc: PDFDocument): SheetEmbedReading {
   const pagesOfNm = new Map<string, Set<number>>()
   for (const f of adoptable) (pagesOfNm.get(f.nm) ?? pagesOfNm.set(f.nm, new Set()).get(f.nm)!).add(f.pageIndex)
   for (const f of adoptable) if ((pagesOfNm.get(f.nm)?.size ?? 0) > 1) f.key = heldKey(f.nm, f.pageIndex)
+  // A count's points share their annotation's /NM: each is its own markup.
+  for (const f of adoptable) if (f.part !== undefined) f.key = `${f.key}#${f.part}`
   // An annotation that does not name its markup is named by whichever slice wrote it.
   for (const r of redbeamAnnots) {
     if (r.markupId !== null) continue
@@ -889,6 +1019,7 @@ function readDoc(doc: PDFDocument): SheetEmbedReading {
     sheets,
     foreignAnnots,
     adoptable,
+    foreignScales,
     privateDataLost: slice === null && redbeamAnnots.length > 0,
     // An older copy that still reads does not make the newer one safe to drop.
     sliceTooNew,
@@ -1244,7 +1375,16 @@ export function heldKey(nm: string, pageIndex: number): string {
 
 /** The /NM a key stands for. */
 export function nmOfKey(key: string): string {
-  return key.replace(/@p\d+$/, '')
+  return annotKeyOf(key).replace(/@p\d+$/, '')
+}
+
+/**
+ * The annotation a key stands for, with its page where Revu copied it: a
+ * count's points (`NM#3`) all stand for one annotation, which is taken off
+ * the sheet, or kept, as a whole.
+ */
+export function annotKeyOf(key: string): string {
+  return key.replace(/#\d+$/, '')
 }
 
 /** Which retire entry, if any, takes this /NM off this page. */

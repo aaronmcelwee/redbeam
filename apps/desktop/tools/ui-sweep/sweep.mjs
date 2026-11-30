@@ -39,6 +39,7 @@ const require = createRequire(import.meta.url)
 const AXE = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8')
 const PDF = readFileSync(join(root, 'fixtures/ui/sweep.pdf'))
 const HELD_PDF = readFileSync(join(root, 'fixtures/ui/held.pdf'))
+const BLUEBEAM_PDF = readFileSync(join(root, 'fixtures/ui/bluebeam.pdf'))
 const PORT = Number(process.env.RB_SWEEP_PORT ?? 5199)
 const BASE = `http://localhost:${PORT}/`
 const FILE = 'C:\\Jobs\\Sweep\\Sweep set.pdf'
@@ -1694,6 +1695,53 @@ const STEPS = [
     await page.keyboard.press('Escape')
     return problems
   }],
+  /**
+   * The Bluebeam sort (0.3.148, Aaron 2026-11-30): a Bluebeam takeoff opens
+   * with its measurements pending and its plain rectangles held, the pane
+   * offers the sort, the panel groups them the way Revu does, and bringing
+   * them in makes the scopes in one undo step.
+   */
+  ['bluebeam-sort', async (page) => {
+    const problems = []
+    await page.goto(view('C:\\Jobs\\Sweep\\Bluebeam takeoff.pdf'))
+    await page.locator('.sheetrow, [data-page]').first().waitFor({ timeout: 20000 })
+    const offer = page.locator('.es-ib', { hasText: 'not in a scope yet' })
+    try { await offer.first().waitFor({ timeout: 10000 }) } catch { return ['bluebeam-sort: the Takeoff pane did not offer the sort on open'] }
+    if (!(await offer.first().innerText()).includes('12 Bluebeam markups')) problems.push(`bluebeam-sort: the offer says "${await offer.first().innerText()}", expected 12 markups (10 measured, 2 rectangles)`)
+    problems.push(...await inspect(page))
+    await page.screenshot({ path: join(out, `${shotPrefix}bluebeam-sort-offer.png`) })
+    await page.getByRole('button', { name: 'Sort into scopes…' }).click()
+    const panel = page.locator('.bbsort')
+    try { await panel.waitFor({ timeout: 5000 }) } catch { return [...problems, 'bluebeam-sort: Sort into scopes… did not open the panel'] }
+    const names = await page.locator('.bbsort-g .es-rowname').allInnerTexts()
+    const want = ['ACT-1 2x2 lay-in', 'Count Measurement', 'WD-2 wood baffle', 'Rectangle (green)']
+    if (JSON.stringify(names) !== JSON.stringify(want)) problems.push(`bluebeam-sort: groups ${JSON.stringify(names)}, expected ${JSON.stringify(want)}`)
+    const foot = page.locator('.bbsort-foot .es-btn.primary')
+    if (!(await foot.innerText()).startsWith('Bring in 3 groups (10 markups)')) problems.push(`bluebeam-sort: the button says "${await foot.innerText()}"`)
+    problems.push(...await inspect(page))
+    await page.screenshot({ path: join(out, `${shotPrefix}bluebeam-sort-panel.png`) })
+    // The rectangles: picked, they are selected on the sheet.
+    await page.locator('.bbsort-head', { hasText: 'Rectangle (green)' }).click()
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: join(out, `${shotPrefix}bluebeam-sort-picked.png`) })
+    await foot.click()
+    try { await panel.waitFor({ state: 'detached', timeout: 8000 }) } catch { return [...problems, 'bluebeam-sort: bringing them in did not close the panel'] }
+    await page.waitForTimeout(800)
+    const scopes = await page.evaluate(() => (window.__redbeam.scopes ?? []).map((s) => s.label).sort())
+    for (const l of ['ACT-1 2x2 lay-in', 'Count Measurement', 'WD-2 wood baffle']) {
+      if (!scopes.includes(l)) problems.push(`bluebeam-sort: no scope ${l} after bringing them in (${JSON.stringify(scopes)})`)
+    }
+    if (scopes.includes('Rectangle (green)')) problems.push('bluebeam-sort: the plain rectangles became a scope')
+    problems.push(...await inspect(page))
+    await page.screenshot({ path: join(out, `${shotPrefix}bluebeam-sort-done.png`) })
+    // One undo step takes it all back, the scopes too.
+    await page.locator('.viewport').click({ position: { x: 5, y: 5 } })
+    await page.keyboard.press('Control+z')
+    await page.waitForTimeout(1200)
+    const back = await page.evaluate(() => (window.__redbeam.scopes ?? []).map((s) => s.label))
+    if (back.some((l) => l === 'ACT-1 2x2 lay-in' || l === 'WD-2 wood baffle')) problems.push(`bluebeam-sort: one undo left the scopes ${JSON.stringify(back)}`)
+    return problems
+  }],
   /*
    * The note tools (0.3.115, Kenneth 2026-11-26): a text box, a cloud, a
    * cloud with a leader, an arrow, a rectangle, an ellipse, a polygon and a
@@ -1960,6 +2008,7 @@ async function pass(browser, theme, backdrop) {
   }
   await page.route('**/__sweep.pdf', (r) => r.fulfill({ body: PDF, contentType: 'application/pdf' }))
   await page.route('**/__held.pdf', (r) => r.fulfill({ body: HELD_PDF, contentType: 'application/pdf' }))
+  await page.route('**/__bluebeam.pdf', (r) => r.fulfill({ body: BLUEBEAM_PDF, contentType: 'application/pdf' }))
   shotPrefix = `${theme}-${backdrop ? 'mica-' : ''}`
   const failures = []
   for (const [name, step] of STEPS) {

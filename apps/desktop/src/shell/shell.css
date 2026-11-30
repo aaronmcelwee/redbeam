@@ -3550,6 +3550,23 @@ select.es-field > option { background: var(--rb-panel); color: var(--rb-ink); }
 .es-note:focus { outline: 0; background: var(--rb-canvas); border-bottom: 2px solid var(--rb-accent); }
 .es-note::placeholder { color: var(--rb-ink-4); }
 
+/* ---- the Bluebeam sort: the export sheet's grammar, a row per group ---- */
+.bbsort { min-height: 0; }
+.bbsort-lede { margin: 8px var(--rb-pad-row) 4px; color: var(--rb-ink-3); font-size: var(--rb-caption); line-height: 16px; }
+.bbsort-list { display: flex; flex-direction: column; }
+.bbsort-g { border-bottom: 1px solid var(--rb-line); }
+.bbsort-g.on { background: var(--rb-selected); }
+.bbsort-head {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 4px var(--rb-pad-row);
+  border: 0; background: transparent; color: var(--rb-ink); font: inherit; text-align: left; cursor: pointer;
+}
+.bbsort-head:hover { background: var(--rb-hover); }
+.bbsort-head > .es-rowtext { flex: 1 1 auto; min-width: 0; }
+.bbsort-head > .es-v { flex: 0 0 auto; font-family: var(--rb-figures); font-variant-numeric: tabular-nums; color: var(--rb-ink-2); }
+.bbsort-sw { flex: 0 0 auto; width: 14px; height: 14px; border: 2px solid; border-radius: 3px; }
+.bbsort-into { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; align-items: center; padding: 0 var(--rb-pad-row) 8px calc(var(--rb-pad-row) + 22px); }
+.bbsort-foot { display: flex; gap: 8px; padding: 12px var(--rb-pad-row) 0; }
+
 /* ================================================== materials, Fluent's == */
 /*
  * Three materials and nothing else (Aaron, 2026-09-18: "do a pass of all UI

@@ -58,7 +58,7 @@ import {
 import {
   Area, Check, ChevronDown, ChevronRight, Count, Crosshair, Cutout, Ellipsis, FileText, Glyph, Highlighter,
   Plus, Polyline, Round, Ruler, Pentagon, TriangleAlert, Copy, Trash2, RotateCcw, Archive, Pencil,
-  DocumentPdf, X, Info, Commit,
+  DocumentPdf, X, Info, Commit, Layers,
 } from './icons.js'
 import { entriesForRound } from '../bom/bomRows.js'
 import { clickMarkupRow } from './markupSelection.js'
@@ -308,6 +308,13 @@ export interface EstimatesPanelProps {
   onDeleteScope?: (scopeId: string) => void
   /** Delete every markup in the file, scopes kept, as one undo step. The caller confirms first. */
   onDeleteAllMarkups?: () => void
+  /** Open the Bluebeam sort (shell/BluebeamSort.tsx). Absent when the file has no Bluebeam markups to sort. */
+  onSortBluebeam?: () => void
+  /**
+   * Bluebeam markups not in a scope yet, offered once on open with the sort.
+   * Absent once sorted or dismissed.
+   */
+  bluebeamOffer?: { count: number; onDismiss: () => void }
   onSaveScope: (scope: Scope) => void
   onTakeOff: (scopeId: string) => void
   /**
@@ -865,7 +872,7 @@ function EstimateOverview({
   estimate, estimates, scopes, scopesLoaded = true, markupCountFor, standingFor, onOpenScope,
   onCreateScope, addScopeRequest = 0, archived = [], onRestoreScope,
   bill, billEntries, projectName, onRenameEstimate, onDuplicateEstimate, onDeleteEstimate,
-  onExportEstimate, fileMode = false, onDeleteScope, onDeleteAllMarkups,
+  onExportEstimate, fileMode = false, onDeleteScope, onDeleteAllMarkups, onSortBluebeam, bluebeamOffer,
 }: EstimatesPanelProps & { estimate: EstimateListItem; billEntries: ScopePieces[] }) {
   const [scopeMenu, setScopeMenu] = useState<{ id: string; x: number; y: number } | null>(null)
   const closeScopeMenu = useCallback(() => setScopeMenu(null), [])
@@ -977,6 +984,12 @@ function EstimateOverview({
                 )}
               </>
             )}
+            {onSortBluebeam !== undefined && (
+              <>
+                <div className="menusep" />
+                <MenuItem icon={Layers} label="Sort Bluebeam markups…" title="Group this file's Bluebeam markups and bring them into scopes, in one step" onClick={onSortBluebeam} />
+              </>
+            )}
             {onDeleteAllMarkups !== undefined && (
               <>
                 <div className="menusep" />
@@ -1002,6 +1015,11 @@ function EstimateOverview({
 
       {scopes.length > 0 && <QuantityStrip slots={standing.slots} sub />}
 
+      {bluebeamOffer !== undefined && bluebeamOffer.count > 0 && onSortBluebeam !== undefined && (
+        <InfoBar tone="info" action={{ label: 'Sort into scopes…', run: onSortBluebeam }} onDismiss={bluebeamOffer.onDismiss}>
+          {bluebeamOffer.count} Bluebeam markup{bluebeamOffer.count === 1 ? ' is' : 's are'} not in a scope yet.
+        </InfoBar>
+      )}
       {exportNote !== null && (
         <InfoBar tone="info" onDismiss={() => setExportNote(null)}>{exportNote}</InfoBar>
       )}

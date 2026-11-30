@@ -254,7 +254,8 @@ test('the listed tools are lean: no catch-all, short shared inputs, and a size t
   // Not a cap on what tools may exist: a reminder to say it in fewer words. Raise it with a new tool, not with longer text.
   // 131 KB from 0.3.145: stored primitives (save/list/describe_primitive) after 0.3.141's suggest_skill_improvement.
   // 133 KB from 0.3.147: bulk delete (delete_markups, delete_scope), so clearing a file is one call, not 748.
-  assert.ok(bytes < 133_000, `tools/list is ${bytes} bytes`)
+  // 134 KB from 0.3.148: sort_bluebeam_markups (accept_imported retired), a whole Bluebeam takeoff into scopes in one call.
+  assert.ok(bytes < 134_000, `tools/list is ${bytes} bytes`)
 })
 
 test('a batch fills in values from earlier answers', async () => {

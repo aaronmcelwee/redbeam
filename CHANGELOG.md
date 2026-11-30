@@ -4,6 +4,15 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.148 — 2026-11-30
+
+### Bring a Bluebeam takeoff into scopes in one step
+
+- **Sort Bluebeam markups.** A PDF marked up in Bluebeam now opens with an offer in the Takeoff pane: "12 Bluebeam markups are not in a scope yet. Sort into scopes…". The sort groups them the way Bluebeam's Markups list does (by subject and label, or by colour, layer, author or type), filters by type, colour, layer or sheet, and shows each group's total. Each group goes to the scope with its name, a new scope, or stays pending. One click brings them all in, on every sheet, as a single Ctrl+Z. It is also in the file's ··· menu and the command palette.
+- **Plain shapes stay Bluebeam markups.** Rectangles, circles and polygons drawn without measuring (a coloured box marking a spec section, say) are no longer taken for areas, so a sheet with no scale no longer asks for one because of them. You can still sort a group of them into a scope if they really are takeoff.
+- **Bluebeam's scales and counts come with the file.** A sheet Bluebeam scaled opens with that scale (and its viewports as scale regions) when REDBEAM has none for it. A Bluebeam count comes in as one count per point. Pending markups show in their Bluebeam colours, dashed, until they are in a scope.
+- **Claude and ChatGPT sort in one call.** New sort_bluebeam_markups lists the groups, then brings them in with apply. It replaces accept_imported.
+
 ## 0.3.147 — 2026-11-30
 
 ### Delete a scope, or every markup, in one step
