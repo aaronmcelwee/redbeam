@@ -4,6 +4,15 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.147 — 2026-11-30
+
+### Delete a scope, or every markup, in one step
+
+- **Delete a scope and its markups.** Right-click a scope in the Scopes list and choose Delete scope, or open the scope and press Delete with nothing selected. The scope and every markup in it, on every sheet, go at once after one confirm. The scope's menu has it too.
+- **Delete all markups.** The file's menu (the ··· beside Export) has Delete all markups. It takes every area, run, count, note and link in the file in one step and keeps the scopes and sheet scales.
+- **One Ctrl+Z brings it all back.** Either delete is a single undo step, and undoing a scope delete puts the scope back where it was in the list.
+- **Claude and ChatGPT clear a file in one call.** New delete_markups takes everything, or what matches a scope, kind, sheet or list of ids. New delete_scope removes a scope with its markups. Clearing 748 markups used to take one call each and over 15 minutes.
+
 ## 0.3.146 — 2026-11-29
 
 ### Agent tools: notes found, folders made, sheet numbers read right

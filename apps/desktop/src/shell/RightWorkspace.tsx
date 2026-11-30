@@ -44,7 +44,7 @@
  * they are.
  */
 import { useDismiss } from './dismiss.js'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import type {
   FactoryCut, PieceResult, ProductType, QuantityResult, Scope, ScopePieces, ScopeType, Specifications,
 } from '@redbeam/domain'
@@ -300,6 +300,14 @@ export interface EstimatesPanelProps {
   onDeleteEstimate: (id: string) => void
   /** Take a scope out of its round. It is archived, not destroyed. */
   onRemoveScope: (estimateId: string, scopeId: string) => void
+  /**
+   * Delete a scope AND every markup in it, as one undo step (Osaze,
+   * 2026-11-30: "pick one of these, hit delete, and it's completely gone").
+   * The caller confirms first. Also the Delete key on a scope's row.
+   */
+  onDeleteScope?: (scopeId: string) => void
+  /** Delete every markup in the file, scopes kept, as one undo step. The caller confirms first. */
+  onDeleteAllMarkups?: () => void
   onSaveScope: (scope: Scope) => void
   onTakeOff: (scopeId: string) => void
   /**
@@ -857,8 +865,20 @@ function EstimateOverview({
   estimate, estimates, scopes, scopesLoaded = true, markupCountFor, standingFor, onOpenScope,
   onCreateScope, addScopeRequest = 0, archived = [], onRestoreScope,
   bill, billEntries, projectName, onRenameEstimate, onDuplicateEstimate, onDeleteEstimate,
-  onExportEstimate, fileMode = false,
+  onExportEstimate, fileMode = false, onDeleteScope, onDeleteAllMarkups,
 }: EstimatesPanelProps & { estimate: EstimateListItem; billEntries: ScopePieces[] }) {
+  const [scopeMenu, setScopeMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  const closeScopeMenu = useCallback(() => setScopeMenu(null), [])
+  const scopeMenuRef = useDismiss(scopeMenu !== null, closeScopeMenu)
+  // Opened at the pointer in a pane against the window's right edge: slide it back in.
+  useLayoutEffect(() => {
+    const el = scopeMenuRef.current
+    if (el === null || scopeMenu === null) return
+    const r = el.getBoundingClientRect()
+    el.style.left = `${Math.max(8, scopeMenu.x + Math.min(0, window.innerWidth - 8 - r.right))}px`
+    el.style.top = `${Math.max(8, scopeMenu.y + Math.min(0, window.innerHeight - 8 - r.bottom))}px`
+  }, [scopeMenu, scopeMenuRef])
+  const menuScope = scopeMenu === null ? null : scopes.find((x) => x.id === scopeMenu.id) ?? null
   const [naming, setNaming] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [renaming, setRenaming] = useState(false)
@@ -957,6 +977,19 @@ function EstimateOverview({
                 )}
               </>
             )}
+            {onDeleteAllMarkups !== undefined && (
+              <>
+                <div className="menusep" />
+                <MenuItem
+                  icon={Trash2}
+                  label="Delete all markups…"
+                  danger
+                  disabled={noMarkups}
+                  title={noMarkups ? 'There are no markups to delete.' : 'Every markup, note and link in this file, in one step. The scopes stay. Undo brings them back.'}
+                  onClick={onDeleteAllMarkups}
+                />
+              </>
+            )}
             {!fileMode && (
               <>
                 <div className="menusep" />
@@ -1042,7 +1075,19 @@ function EstimateOverview({
               ? { text: 'Not saved yet', tone: '' }
               : { text: 'Saved', tone: ' good' }
         return (
-          <button key={s.id} className={n === 0 ? 'es-row off' : 'es-row'} onClick={() => onOpenScope(s.id)}>
+          <button
+            key={s.id}
+            className={n === 0 ? 'es-row off' : 'es-row'}
+            onClick={() => onOpenScope(s.id)}
+            {...(onDeleteScope !== undefined ? {
+              title: 'Delete removes the scope and its markups',
+              onKeyDown: (ev: ReactKeyboardEvent<HTMLButtonElement>) => {
+                if (ev.key !== 'Delete' || ev.ctrlKey || ev.altKey || ev.metaKey) return
+                ev.preventDefault(); ev.stopPropagation(); onDeleteScope(s.id)
+              },
+              onContextMenu: (ev: ReactMouseEvent<HTMLButtonElement>) => { ev.preventDefault(); setScopeMenu({ id: s.id, x: ev.clientX, y: ev.clientY }) },
+            } : {})}
+          >
             <span className="es-dot" style={{ background: s.color }} aria-hidden="true" />
             <span className="es-rowtext">
               <span className="es-rowname">{s.label}</span>
@@ -1063,6 +1108,27 @@ function EstimateOverview({
           </button>
         )
       })}
+
+      {scopeMenu !== null && menuScope !== null && onDeleteScope !== undefined && (
+        <div
+          className="dockmenu es-menu es-context"
+          role="menu"
+          aria-label={menuScope.label}
+          ref={scopeMenuRef}
+          style={{ left: scopeMenu.x, top: scopeMenu.y }}
+          onClick={closeScopeMenu}
+        >
+          <MenuItem icon={ChevronRight} label="Open" onClick={() => onOpenScope(menuScope.id)} />
+          <div className="menusep" />
+          <MenuItem
+            icon={Trash2}
+            label={markupCountFor(menuScope.id) === 0 ? 'Delete scope…' : `Delete scope and ${markupCountFor(menuScope.id)} markup${markupCountFor(menuScope.id) === 1 ? '' : 's'}…`}
+            hint="Del"
+            danger
+            onClick={() => onDeleteScope(menuScope.id)}
+          />
+        </div>
+      )}
 
       {archived.length > 0 && onRestoreScope !== undefined && (
         <div className="es-archived">
@@ -1106,7 +1172,7 @@ const MARKUP_ICON: Record<string, typeof Pentagon> = {
 function ScopeDetail(p: EstimatesPanelProps & { estimate: EstimateListItem; scope: Scope }) {
   const {
     estimate, scope, rows, pieces, factoryCut, markups, sheetLabel, onGoToPage, onGoToMarkup, onSaveScope, onTakeOff,
-    onDuplicateScope, onRemoveScope, fileMode = false,
+    onDuplicateScope, onRemoveScope, onDeleteScope, fileMode = false,
   } = p
   const pageRef = useRef<HTMLDivElement | null>(null)
   const [renaming, setRenaming] = useState(false)
@@ -1159,6 +1225,29 @@ function ScopeDetail(p: EstimatesPanelProps & { estimate: EstimateListItem; scop
       if (t instanceof HTMLElement && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return
       e.preventDefault()
       setRenaming(true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [renaming])
+
+  /*
+   * Delete with the scope open and no markup selected deletes the SCOPE,
+   * after a confirm: "pick one of these, hit delete, and it's completely
+   * gone" (Osaze, 2026-11-30). With markups selected, Delete stays theirs.
+   */
+  const deleteScopeRef = useRef<(() => void) | null>(null)
+  deleteScopeRef.current = p.onDeleteScope === undefined ? null : () => p.onDeleteScope!(scope.id)
+  const selectedCountRef = useRef(0)
+  selectedCountRef.current = (p.selectedMarkupIds ?? []).length
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Delete' || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || renaming) return
+      if (selectedCountRef.current > 0 || deleteScopeRef.current === null) return
+      const t = e.target
+      if (t instanceof HTMLElement && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+      if (document.querySelector('.rpt, .wn-card, .pv-dialog, .palette-panel') !== null) return
+      e.preventDefault()
+      deleteScopeRef.current()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -1462,6 +1551,15 @@ function ScopeDetail(p: EstimatesPanelProps & { estimate: EstimateListItem; scop
                   onClick={() => onRemoveScope(estimate.id, scope.id)}
                 />
               </>
+            )}
+            {onDeleteScope !== undefined && (
+              <MenuItem
+                icon={Trash2}
+                label={markups.length === 0 ? 'Delete scope…' : `Delete scope and ${markups.length} markup${markups.length === 1 ? '' : 's'}…`}
+                danger
+                title="The scope and every markup in it, in one step. Undo brings them back."
+                onClick={() => onDeleteScope(scope.id)}
+              />
             )}
           </>
         )}

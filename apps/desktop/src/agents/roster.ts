@@ -237,6 +237,8 @@ export function describeCall(method: string, params: Record<string, unknown>): s
     case 'create_dimension': return 'Drawing a dimension'
     case 'update_markup': return 'Reshaping a markup'
     case 'delete_markup': return 'Deleting a markup'
+    case 'delete_markups': return params['all'] === true ? 'Deleting every markup' : 'Deleting markups'
+    case 'delete_scope': return 'Deleting a scope and its markups'
     case 'reassign_markup': return 'Moving a markup to another scope'
     case 'duplicate_markups': return 'Copying markups'
     case 'select_markups': return 'Selecting markups'
@@ -361,7 +363,7 @@ function ok(x: number, y: number): boolean {
 }
 
 const WRITES: ReadonlySet<string> = new Set([
-  'create_markup', 'create_markups', 'create_dimension', 'update_markup', 'delete_markup', 'reassign_markup',
+  'create_markup', 'create_markups', 'create_dimension', 'update_markup', 'delete_markup', 'delete_markups', 'delete_scope', 'reassign_markup',
   'duplicate_markups', 'accept_imported', 'create_scope', 'update_scope', 'duplicate_scope', 'archive_scope',
   'commit_scope', 'set_scope_direction', 'set_pattern_direction', 'set_pattern_origin', 'set_page_scale',
   'set_calibration', 'set_region_scale', 'delete_scale_region', 'import_scopes',

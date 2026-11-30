@@ -1820,6 +1820,106 @@ const STEPS = [
     await page.keyboard.press('Escape')
     return problems
   }],
+  /*
+   * Bulk delete (Osaze, 2026-11-30): a scope and its markups go in one step
+   * from the scope's row (Delete key or right-click), everything from the
+   * file's menu, each behind one confirm and back with one Ctrl+Z. Agents
+   * get the same in one call.
+   */
+  ['bulk-delete', async (page) => {
+    const problems = []
+    await page.goto(view(FILE))
+    await page.locator('.sheetrow, [data-page]').first().waitFor({ timeout: 20000 })
+    await page.waitForTimeout(1500)
+    const act = (name, params) => page.evaluate(([a, b]) => window.__sweepAgent(null, 'invoke_ui_action', { action: a, ...b }), [name, params ?? {}])
+    await act('go_to_page', { page: 0 })
+    const a = await act('create_scope', { label: 'BULK-A', scopeType: 'area' })
+    const b = await act('create_scope', { label: 'BULK-B', scopeType: 'area' })
+    if (typeof a.scopeId !== 'string' || typeof b.scopeId !== 'string') return [`bulk-delete: could not add scopes: ${JSON.stringify(a).slice(0, 120)}`]
+    const sq = (x, y) => [[{ x, y }, { x: x + 0.05, y }, { x: x + 0.05, y: y + 0.05 }, { x, y: y + 0.05 }]]
+    for (let i = 0; i < 6; i++) await act('create_markup', { kind: 'area', scopeId: a.scopeId, rings: sq(0.1 + i * 0.07, 0.2) })
+    for (let i = 0; i < 3; i++) await act('create_markup', { kind: 'area', scopeId: b.scopeId, rings: sq(0.1 + i * 0.07, 0.4) })
+    const count = async (f = {}) => (await act('list_markups', f)).count ?? -1
+    const total = await count()
+    await page.waitForTimeout(600)
+    const root = page.locator('nav.crumbs button').first()
+    if (await root.count() > 0) { await root.click(); await page.waitForTimeout(400) }
+    const rowA = page.locator('.es-row', { hasText: 'BULK-A' }).first()
+    if (await rowA.count() === 0) return ['bulk-delete: no BULK-A row in the scope list']
+    // Right-click: a menu offering the delete, with the count.
+    await rowA.click({ button: 'right' })
+    await page.waitForTimeout(250)
+    const item = page.getByRole('menuitem', { name: /Delete scope and 6 markups/ })
+    if (await item.count() === 0) problems.push('bulk-delete: the row menu offers no "Delete scope and 6 markups"')
+    problems.push(...await inspect(page))
+    await page.screenshot({ path: join(out, `${shotPrefix}bulk-delete-row-menu.png`) })
+    if (await item.count() > 0) {
+      await item.click()
+      const dlg = page.getByRole('alertdialog')
+      if (await dlg.count() === 0) problems.push('bulk-delete: no confirm before deleting a scope')
+      else {
+        await page.waitForTimeout(250)
+        problems.push(...await inspect(page))
+        await page.screenshot({ path: join(out, `${shotPrefix}bulk-delete-confirm-scope.png`) })
+        await dlg.getByRole('button', { name: 'Delete', exact: true }).click()
+        await page.waitForTimeout(800)
+        if (await count({ scopeId: a.scopeId }) !== 0) problems.push('bulk-delete: BULK-A still has markups after Delete')
+        if (await page.locator('.es-row', { hasText: 'BULK-A' }).count() > 0) problems.push('bulk-delete: BULK-A is still listed after Delete')
+        await page.screenshot({ path: join(out, `${shotPrefix}bulk-delete-scope-gone.png`) })
+        await page.keyboard.press('Control+z')
+        await page.waitForTimeout(900)
+        if (await count({ scopeId: a.scopeId }) !== 6) problems.push(`bulk-delete: one Ctrl+Z brought back ${await count({ scopeId: a.scopeId })} of 6 markups`)
+        if (await page.locator('.es-row', { hasText: 'BULK-A' }).count() === 0) problems.push('bulk-delete: Ctrl+Z did not put BULK-A back in the list')
+      }
+    }
+    // Open a scope and press Delete: it asks; Escape keeps everything.
+    const rowB = page.locator('.es-row', { hasText: 'BULK-B' }).first()
+    if (await rowB.count() > 0) {
+      await page.keyboard.press('Escape')
+      await rowB.click()
+      await page.waitForTimeout(500)
+      await page.keyboard.press('Delete')
+      await page.waitForTimeout(250)
+      if (await page.getByRole('alertdialog').count() === 0) problems.push('bulk-delete: Delete in an open scope asked nothing')
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(250)
+      if (await page.getByRole('alertdialog').count() > 0) problems.push('bulk-delete: Escape did not close the confirm')
+      if (await count({ scopeId: b.scopeId }) !== 3) problems.push('bulk-delete: Escape still deleted BULK-B')
+      const back = page.locator('nav.crumbs button').first()
+      if (await back.count() > 0) { await back.click(); await page.waitForTimeout(400) }
+    }
+    // Everything, from the file's menu.
+    const menu = page.getByRole('button', { name: 'Sweep set menu' }).first()
+    if (await menu.count() > 0) {
+      await menu.click()
+      await page.waitForTimeout(250)
+      const all = page.getByRole('menuitem', { name: 'Delete all markups…' })
+      if (await all.count() === 0) { problems.push('bulk-delete: the file menu has no "Delete all markups…"'); await page.keyboard.press('Escape') }
+      else {
+        await all.click()
+        await page.waitForTimeout(250)
+        problems.push(...await inspect(page))
+        await page.screenshot({ path: join(out, `${shotPrefix}bulk-delete-confirm-all.png`) })
+        await page.getByRole('alertdialog').getByRole('button', { name: 'Delete all' }).click()
+        await page.waitForTimeout(900)
+        if (await count() !== 0) problems.push(`bulk-delete: ${await count()} markups left after Delete all`)
+        await page.keyboard.press('Control+z')
+        await page.waitForTimeout(900)
+        if (await count() !== total) problems.push(`bulk-delete: Ctrl+Z after Delete all brought back ${await count()} of ${total}`)
+      }
+    } else problems.push('bulk-delete: no file menu in the takeoff panel')
+    // Agents: one call each.
+    const refused = await act('delete_markups', {})
+    if (refused.error === undefined) problems.push('bulk-delete: delete_markups with no filter should refuse')
+    const some = await act('delete_markups', { scopeIds: [b.scopeId] })
+    if (some.deleted !== 3) problems.push(`bulk-delete: delete_markups by scope deleted ${JSON.stringify(some).slice(0, 120)}`)
+    await act('undo', {})
+    const gone = await act('delete_scope', { scopeId: a.scopeId })
+    if (gone.markupsDeleted !== 6) problems.push(`bulk-delete: delete_scope said ${JSON.stringify(gone).slice(0, 120)}`)
+    const everything = await act('delete_markups', { all: true })
+    if (typeof everything.deleted !== 'number' || everything.remaining !== 0) problems.push(`bulk-delete: delete_markups all left ${JSON.stringify(everything).slice(0, 160)}`)
+    return problems
+  }],
 ]
 
 // ---------------------------------------------------------------- run --

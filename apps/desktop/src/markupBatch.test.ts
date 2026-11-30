@@ -4,9 +4,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   migrate, SqlJsDriver, UndoStack, ensureDocumentAndPage, listMarkups, upsertScope, type Migration,
+  createEstimate, addScopeToEstimate, listEstimateScopeIds, listScopes,
 } from '@redbeam/store'
 import {
   resolveMarkups, deleteMarkupsCommand, rescopeMarkupsCommand, duplicateMarkupsCommand,
+  pickForDelete, deleteScopesCommand,
   DUPLICATE_NUDGE, type BatchMarkup,
 } from './markupBatch.js'
 import { clickMarkupRow } from './shell/markupSelection.js'
@@ -139,5 +141,49 @@ describe('clickMarkupRow', () => {
   })
   it('a lost anchor falls back to a plain click', () => {
     expect(clickMarkupRow([], 'gone', 'b', { toggle: false, range: true }, visible)).toEqual({ selected: ['b'], anchor: 'b' })
+  })
+})
+
+describe('pickForDelete', () => {
+  const all = [mk('a', 'p1'), mk('b', 'p1', 's2'), { ...mk('n', 'p2', null), kind: 'note' }, { ...mk('l', 'p2', null), kind: 'link' }]
+  it('takes nothing when no filter is given, so a typo never empties a file', () => {
+    expect(pickForDelete(all, {})).toEqual([])
+  })
+  it('takes everything with all, and ANDs the filters it is given', () => {
+    expect(pickForDelete(all, { all: true }).map((m) => m.id)).toEqual(['a', 'b', 'n', 'l'])
+    expect(pickForDelete(all, { scopeIds: ['s2'] }).map((m) => m.id)).toEqual(['b'])
+    expect(pickForDelete(all, { kinds: ['note', 'link'] }).map((m) => m.id)).toEqual(['n', 'l'])
+    expect(pickForDelete(all, { kinds: ['area'], pageIds: ['p1'], scopeIds: ['s1'] }).map((m) => m.id)).toEqual(['a'])
+    expect(pickForDelete(all, { ids: ['l', 'zz'] }).map((m) => m.id)).toEqual(['l'])
+  })
+})
+
+describe('bulk delete', () => {
+  it('deletes many markups in one undo step and brings them all back with one undo', async () => {
+    const cmd = deleteMarkupsCommand(pickForDelete([mk('a', 'p1'), mk('b', 'p1'), mk('c', 'p2')], { all: true }))!
+    await undo.run(cmd)
+    expect(await live()).toEqual([])
+    expect(undo.state.undoLabel ?? cmd.label).toContain('3 markups')
+    await undo.undo()
+    expect((await live()).map((m) => m.id).sort()).toEqual(['a', 'b', 'c'])
+  })
+
+  it('deletes a scope with its markups, and one undo restores both in place', async () => {
+    const est = { id: 'e1' }
+    await createEstimate(db, est.id, 'Takeoff')
+    await addScopeToEstimate(db, est.id, 's1')
+    await addScopeToEstimate(db, est.id, 's2')
+    const cmd = deleteScopesCommand([{ id: 's1', label: 'C6 baffle', estimateId: est.id }], [mk('a', 'p1'), mk('b', 'p1'), mk('c', 'p2')])!
+    expect(cmd.label).toBe('delete C6 baffle and 3 markups')
+    await undo.run(cmd)
+    expect(await live()).toEqual([])
+    expect(await listEstimateScopeIds(db, est.id)).toEqual(['s2'])
+    expect((await listScopes(db)).map((s) => s.id)).toEqual(['s2'])
+    await undo.undo()
+    expect((await live()).length).toBe(3)
+    expect(await listEstimateScopeIds(db, est.id)).toEqual(['s1', 's2'])
+    expect((await listScopes(db)).map((s) => s.id).sort()).toEqual(['s1', 's2'])
+    await undo.redo()
+    expect(await listEstimateScopeIds(db, est.id)).toEqual(['s2'])
   })
 })

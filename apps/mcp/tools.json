@@ -135,7 +135,9 @@
     "redbeam_create_note": "invoke_ui_action",
     "redbeam_save_primitive": "invoke_ui_action",
     "redbeam_list_primitives": "invoke_ui_action",
-    "redbeam_describe_primitive": "invoke_ui_action"
+    "redbeam_describe_primitive": "invoke_ui_action",
+    "redbeam_delete_markups": "invoke_ui_action",
+    "redbeam_delete_scope": "invoke_ui_action"
   },
   "actionOf": {
     "redbeam_get_bom": "get_bom",
@@ -220,7 +222,9 @@
     "redbeam_create_note": "create_note",
     "redbeam_save_primitive": "save_primitive",
     "redbeam_list_primitives": "list_primitives",
-    "redbeam_describe_primitive": "describe_primitive"
+    "redbeam_describe_primitive": "describe_primitive",
+    "redbeam_delete_markups": "delete_markups",
+    "redbeam_delete_scope": "delete_scope"
   },
   "tools": [
     {
@@ -1857,7 +1861,7 @@
     },
     {
       "name": "redbeam_delete_markup",
-      "description": "Delete one markup. Answers after it is gone; undo brings it back.",
+      "description": "Delete one markup. Answers after it is gone; undo brings it back. For more than a few, or a whole scope, sheet or kind, use redbeam_delete_markups: one call.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1873,6 +1877,79 @@
         "required": [
           "id"
         ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true
+      }
+    },
+    {
+      "name": "redbeam_delete_markups",
+      "description": "Delete many markups in ONE call and one undo step: `all: true`, or what matches ids, scopeIds, kinds and pages together. Sheet scales stay. Use it instead of looping redbeam_delete_markup.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "all": {
+            "type": "boolean",
+            "description": "Every markup in the file (notes, links and other apps' markups too). Scopes stay."
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scopeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only these scopes' markups; the scopes stay."
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only these kinds, e.g. area, polyline, count, note, link, annot."
+          },
+          "pages": {
+            "type": "array",
+            "description": "Only these sheets: zero-based pages or sheet numbers."
+          },
+          "file": {
+            "type": "string",
+            "description": "Optional on every call: the PDF this call is about, as a full path, file name or document id. REDBEAM keeps several PDFs open at once and the call goes to this one, whichever the person is looking at. Leave it out and the call goes to the PDF you opened or named last, so name it whenever you work in more than one. Every result names the file it acted on."
+          }
+        },
+        "required": []
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true
+      }
+    },
+    {
+      "name": "redbeam_delete_scope",
+      "description": "Delete a scope (or scopeIds) and all its markups on every sheet, as one undo step. To keep the scope, use redbeam_delete_markups with scopeIds.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scopeId": {
+            "type": "string"
+          },
+          "scopeIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "file": {
+            "type": "string",
+            "description": "Optional on every call: the PDF this call is about, as a full path, file name or document id. REDBEAM keeps several PDFs open at once and the call goes to this one, whichever the person is looking at. Leave it out and the call goes to the PDF you opened or named last, so name it whenever you work in more than one. Every result names the file it acted on."
+          }
+        },
+        "required": []
       },
       "annotations": {
         "readOnlyHint": false,
@@ -3202,6 +3279,8 @@
               "export",
               "create_markup",
               "delete_markup",
+              "delete_markups",
+              "delete_scope",
               "set_calibration",
               "reassign_markup",
               "set_scope_direction",
@@ -3736,10 +3815,7 @@
           },
           "scopeIds": {
             "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "For get_bom: only these scopes."
+            "description": "For delete_markups and delete_scope: several scopes."
           },
           "perArea": {
             "type": "boolean",
@@ -3954,6 +4030,10 @@
           "why": {
             "type": "string",
             "description": "For suggest_skill_improvement: what happened that shows the need."
+          },
+          "kinds": {
+            "type": "array",
+            "description": "For delete_markups: only these kinds."
           }
         },
         "required": [

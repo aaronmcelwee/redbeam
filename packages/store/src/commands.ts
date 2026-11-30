@@ -38,6 +38,7 @@ import type { SqlDriver } from './index.js'
 import { isTauriAvailable, type TauriInvokeFn } from './tauri-driver.js'
 import {
   insertMarkup, updateMarkupGeometry, deleteMarkup, restoreMarkup, assignMarkupScope, updateMarkupContent,
+  removeScopeFromEstimate, setScopeArchived,
   saveCalibration, deleteCalibration, logActivity, markupExists,
   type MarkupRow,
 } from './repo.js'
@@ -53,6 +54,7 @@ export type UndoOpKind =
   | 'set_calibration'
   | 'edit_annot_color'
   | 'edit_content'
+  | 'remove_scope'
   | 'batch'
 
 /**
@@ -68,7 +70,7 @@ export type UndoOpKind =
 export interface UndoRecord {
   op: UndoOpKind
   label: string
-  entityType: 'markup' | 'page' | 'batch'
+  entityType: 'markup' | 'page' | 'scope' | 'batch'
   entityId: string | null
   documentId: string | null
   pageId: string | null
@@ -309,6 +311,67 @@ export function editAnnotColor(
     async revert(db) {
       await set(db, before)
     },
+  }
+}
+
+/**
+ * Take a scope out of its round, as an undo step, so "delete this scope and
+ * its markups" is ONE Ctrl+Z (Osaze, 2026-11-30). Archived, as removing a
+ * scope always is, and the undo puts it back in the same place in the list.
+ *
+ * Memory stack only (Light): the core's stack has no op for scopes.
+ */
+export function removeScope(
+  estimateId: string | null,
+  scopeId: string,
+  label = 'remove scope',
+  origin: string = USER,
+): Command {
+  const record: UndoRecord = {
+    op: 'remove_scope',
+    label,
+    entityType: 'scope',
+    entityId: scopeId,
+    documentId: null,
+    pageId: null,
+    before: { estimateId },
+    after: null,
+    origin,
+  }
+  let position: number | null = null
+  return {
+    label,
+    record,
+    async apply(db) {
+      const rows = await db.all<{ position: number }>(
+        'SELECT position FROM estimate_scopes WHERE estimate_id = ? AND scope_id = ?', [estimateId, scopeId],
+      )
+      position = rows[0]?.position ?? position
+      if (estimateId === null) await setScopeArchived(db, scopeId, true)
+      else await removeScopeFromEstimate(db, estimateId, scopeId)
+      await logActivity(db, {
+        eventType: 'scope.archived', entityType: 'scope', entityId: scopeId, origin, details: { label },
+      })
+    },
+    async revert(db) {
+      await setScopeArchived(db, scopeId, false)
+      if (estimateId !== null) await putBack(db, estimateId)
+      await logActivity(db, {
+        eventType: 'scope.restored', entityType: 'scope', entityId: scopeId, origin, details: { label },
+      })
+    },
+  }
+  async function putBack(db: SqlDriver, estimateId: string): Promise<void> {
+    let at = position
+    if (at === null) {
+      const rows = await db.all<{ n: number }>('SELECT COUNT(*) AS n FROM estimate_scopes WHERE estimate_id = ?', [estimateId])
+      at = rows[0]?.n ?? 0
+    }
+    await db.run(
+      `INSERT OR IGNORE INTO estimate_scopes(estimate_id, scope_id, copied_from_scope_id, position, created_at)
+       VALUES(?,?,?,?,?)`,
+      [estimateId, scopeId, null, at, new Date().toISOString()],
+    )
   }
 }
 
