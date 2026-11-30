@@ -41,13 +41,15 @@ import {
   listAllCalibrations, listPageBoxes, applyScaleToPages, listDocuments,
   listAllScaleRegions, saveScaleRegion, deleteScaleRegion,
   copyEstimate,
-  renameEstimate, deleteEstimate, removeScopeFromEstimate,
+  renameEstimate, deleteEstimate, removeScopeFromEstimate, estimateIdForScope,
 } from '@redbeam/store'
 import { pagesNamed } from './agents/pagesNamed.js'
 import { openDatabase, openMemory, openOldProjectDatabase, debounceSave, undoOptionsFor, type DbBackend } from './db.js'
 import {
   resolveMarkups, deleteMarkupsCommand, rescopeMarkupsCommand, duplicateMarkupsCommand,
+  pickForDelete, deleteScopesCommand, type DeleteFilter,
 } from './markupBatch.js'
+import { ConfirmDialog, type ConfirmRequest } from './shell/ConfirmDialog.js'
 import { broadcastChange, onChange } from '@redbeam/store'
 import { getWindowRole, openContextWindow, isTauri } from './tauri/window.js'
 import { windowTitle } from './windowTitle.js'
@@ -3411,6 +3413,8 @@ export default function Workspace({
    */
   const lastPersonCmdRef = useRef<{ op: string, at: number } | null>(null)
   /** Run an undoable command, then resync and persist. */
+  /** Re-read scopes and rounds after an undo or redo that may have put a scope back. Set below, once the refreshers exist. */
+  const scopesChangedRef = useRef<() => Promise<void>>(async () => {})
   const runCommand = useCallback(async (cmd: Parameters<UndoStack['run']>[0], by?: 'user' | 'agent'): Promise<boolean> => {
     const u = undoRef.current
     if (!u) return false
@@ -3464,6 +3468,7 @@ export default function Workspace({
         setUndoState(u.state)
         setCal(c0 ? { feetPerPoint: c0.feetPerPdfPoint, pageWidth: page.width, pageHeight: page.height } : null)
       })
+      if (cmd.op === 'batch' || cmd.op === 'remove_scope') await scopesChangedRef.current()
       saveRef.current()
       return { label: cmd.label, op: cmd.op }
     }
@@ -3481,6 +3486,7 @@ export default function Workspace({
       setCal(c ? { feetPerPoint: c.feetPerPdfPoint, pageWidth: page.width, pageHeight: page.height } : null)
       setStatus(`undid ${cmd.label}`)
     })
+    if (cmd.op === 'batch' || cmd.op === 'remove_scope') await scopesChangedRef.current()
     saveRef.current()
     return { label: cmd.label, op: cmd.op }
   }, [syncMarkups, page.width, page.height, undoActor])
@@ -3501,6 +3507,7 @@ export default function Workspace({
       setCal(c ? { feetPerPoint: c.feetPerPdfPoint, pageWidth: page.width, pageHeight: page.height } : null)
       if (by === 'user') setStatus(`redid ${cmd.label}`)
     })
+    if (cmd.op === 'batch' || cmd.op === 'remove_scope') await scopesChangedRef.current()
     saveRef.current()
     return { label: cmd.label, op: cmd.op }
   }, [syncMarkups, page.width, page.height, undoActor])
@@ -5863,6 +5870,115 @@ export default function Workspace({
     setStatus('scope archived')
     void broadcastChange('estimates', identity.projectId ?? 'default')
   }, [refreshEstimates, refreshScopes, identity.projectId])
+
+  scopesChangedRef.current = async () => {
+    await refreshScopes()
+    await refreshEstimates()
+    void broadcastChange('estimates', identity.projectId ?? 'default')
+  }
+
+  /** Every markup this window can reach, each once: the open file's and the project's. Cutouts are holes, not markups. */
+  const reachableMarkups = useCallback((): Markup[] => {
+    const seen = new Set<string>()
+    const out: Markup[] = []
+    for (const m of [...docMarkupsRef.current, ...projectMarkupsRef.current]) {
+      if (isCutId(m.id) || seen.has(m.id)) continue
+      seen.add(m.id)
+      out.push(m)
+    }
+    return out
+  }, [])
+
+  /**
+   * Delete scopes and every markup in them, as ONE undo step and one save
+   * (Osaze, 2026-11-30). The markups go wherever they are, on any sheet.
+   */
+  const deleteScopes = useCallback(async (scopeIds: readonly string[], by: 'user' | 'agent' = 'user') => {
+    const db = dbRef.current
+    if (!db) return null
+    const picked = scopeIds.map((id) => scopesRef.current.find((x) => x.id === id)).filter((x): x is Scope => x !== undefined)
+    if (picked.length === 0) return null
+    const withRound = await Promise.all(picked.map(async (sc) => ({
+      id: sc.id, label: sc.label, estimateId: await estimateIdForScope(db, sc.id),
+    })))
+    const all = reachableMarkups()
+    const ids = new Set(picked.map((x) => x.id))
+    const markups = all.filter((m) => m.scopeId !== null && ids.has(m.scopeId))
+    deselect(markups.map((m) => m.id))
+    if (undoRef.current?.isProjectScoped === true) {
+      // The old project mode's stack lives in the core, which has no op for
+      // scopes: the markups go as one undo step, the scopes are archived.
+      const del = deleteMarkupsCommand(markups, by)
+      if (del !== null && !await runCommand(del, by)) return null
+      for (const sc of withRound) {
+        if (sc.estimateId === null) await setScopeArchived(db, sc.id, true)
+        else await removeScopeFromEstimate(db, sc.estimateId, sc.id)
+      }
+      saveRef.current()
+    } else {
+      const cmd = deleteScopesCommand(withRound, markups, by)
+      if (cmd === null || !await runCommand(cmd, by)) return null
+    }
+    await refreshScopes()
+    await refreshEstimates()
+    setOpenScopeId((cur) => (cur !== null && ids.has(cur) ? null : cur))
+    setActiveScope((cur) => (cur !== null && ids.has(cur) ? null : cur))
+    void broadcastChange('estimates', identity.projectId ?? 'default')
+    if (by === 'user') {
+      setStatus(picked.length === 1
+        ? `deleted ${picked[0]!.label} and ${markups.length} markup${markups.length === 1 ? '' : 's'} · Ctrl+Z brings them back`
+        : `deleted ${picked.length} scopes and ${markups.length} markups · Ctrl+Z brings them back`)
+    }
+    return { scopes: picked.map((x) => ({ scopeId: x.id, label: x.label })), markups: markups.length }
+  }, [reachableMarkups, runCommand, deselect, refreshScopes, refreshEstimates, identity.projectId])
+
+  /** Delete every markup a filter matches, as ONE undo step and one save. */
+  const deleteMarkupsWhere = useCallback(async (filter: DeleteFilter, by: 'user' | 'agent' = 'user') => {
+    const all = reachableMarkups()
+    // Calibration lines set a sheet's scale; "everything" never means the scales.
+    const pool = filter.kinds === undefined ? all.filter((m) => m.kind !== 'calibration') : all
+    const picked = pickForDelete(pool, filter)
+    const cmd = deleteMarkupsCommand(picked, by)
+    const remaining = all.filter((m) => m.kind !== 'calibration').length - picked.filter((m) => m.kind !== 'calibration').length
+    if (cmd === null) return { deleted: 0, byKind: {} as Record<string, number>, remaining }
+    deselect(picked.map((m) => m.id))
+    if (!await runCommand(cmd, by)) return null
+    const byKind: Record<string, number> = {}
+    for (const m of picked) byKind[m.kind] = (byKind[m.kind] ?? 0) + 1
+    if (by === 'user') setStatus(`deleted ${picked.length} markup${picked.length === 1 ? '' : 's'} · Ctrl+Z brings them back`)
+    return { deleted: picked.length, byKind, remaining }
+  }, [reachableMarkups, runCommand, deselect])
+
+  const [confirmAsk, setConfirmAsk] = useState<ConfirmRequest | null>(null)
+  const closeConfirm = useCallback(() => setConfirmAsk(null), [])
+
+  const askDeleteScope = useCallback((scopeId: string) => {
+    const sc = scopesRef.current.find((x) => x.id === scopeId)
+    if (sc === undefined) return
+    const n = reachableMarkups().filter((m) => m.scopeId === scopeId).length
+    setConfirmAsk({
+      title: n === 0 ? `Delete ${sc.label}?` : `Delete ${sc.label} and its ${n} markup${n === 1 ? '' : 's'}?`,
+      body: n === 0
+        ? 'The scope comes off the list. Ctrl+Z brings it back.'
+        : `The scope and every markup in it, on every sheet, go in one step. Ctrl+Z brings them all back.`,
+      action: 'Delete',
+      onConfirm: () => { void deleteScopes([scopeId]) },
+    })
+  }, [reachableMarkups, deleteScopes])
+
+  const askDeleteAllMarkups = useCallback(() => {
+    const all = reachableMarkups().filter((m) => m.kind !== 'calibration')
+    if (all.length === 0) return
+    const kinds = new Map<string, number>()
+    for (const m of all) kinds.set(m.kind, (kinds.get(m.kind) ?? 0) + 1)
+    const parts = [...kinds].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${n} ${k === 'annot' ? 'other markup' : k}${n === 1 ? '' : 's'}`)
+    setConfirmAsk({
+      title: `Delete all ${all.length} markup${all.length === 1 ? '' : 's'}?`,
+      body: `${parts.join(', ')}. The scopes and sheet scales stay. Ctrl+Z brings everything back.`,
+      action: 'Delete all',
+      onConfirm: () => { void deleteMarkupsWhere({ all: true }) },
+    })
+  }, [reachableMarkups, deleteMarkupsWhere])
 
 
   const createScope = useCallback(async (scope: Scope, opts?: { activate?: boolean }) => {
@@ -8544,6 +8660,66 @@ export default function Workspace({
           }
           await removeMarkup(id, 'agent')
           return { deleted: id }
+        }
+
+        /*
+         * Many markups in ONE call and one undo step (Osaze, 2026-11-30: a
+         * file of 748 markups cleared one delete_markup at a time ran for
+         * over 15 minutes). Filters AND together; `all: true` alone takes
+         * everything but the sheets' scales. A call with no filter deletes
+         * nothing, so a misspelt key never empties a file.
+         */
+        case 'delete_markups': {
+          const sheetRows = sheetGroups.flatMap((g) => g.rows)
+          const pageOf = (v: unknown): number | string => {
+            if (typeof v === 'string' && !/^\d+$/.test(v.trim())) {
+              const at = pageForSheet(sheetRows, v)
+              return at === null ? `no single sheet is called ${v}` : at
+            }
+            const n = Number(v)
+            return Number.isInteger(n) && n >= 0 && n < pageCount ? n : `page ${String(v)} out of range (0..${pageCount - 1})`
+          }
+          const list = (v: unknown): string[] | undefined => Array.isArray(v) ? v.map(String) : typeof v === 'string' ? [v] : undefined
+          const filter: DeleteFilter = {}
+          if (params['all'] === true) filter.all = true
+          const ids = list(params['ids']) ?? list(params['id'])
+          if (ids !== undefined) filter.ids = ids
+          const scopeIds = list(params['scopeIds']) ?? list(params['scopeId'])
+          if (scopeIds !== undefined) filter.scopeIds = scopeIds
+          const kinds = list(params['kinds']) ?? list(params['kind'])
+          if (kinds !== undefined) filter.kinds = kinds
+          const rawPages = Array.isArray(params['pages']) ? params['pages'] as unknown[] : params['page'] !== undefined ? [params['page']] : undefined
+          if (rawPages !== undefined) {
+            const pageIds: string[] = []
+            for (const v of rawPages) {
+              const at = pageOf(v)
+              if (typeof at === 'string') return { error: at }
+              pageIds.push(pageIdFor(docIdRef.current, at))
+            }
+            filter.pageIds = pageIds
+          }
+          if (filter.all !== true && ids === undefined && scopeIds === undefined && kinds === undefined && rawPages === undefined) {
+            return { error: 'delete_markups needs `all: true`, or at least one of ids, scopeIds, kinds, pages. Filters combine (AND).' }
+          }
+          const unknownIds = ids === undefined ? [] : ids.filter((i) => !reachableMarkups().some((m) => m.id === i))
+          const done = await deleteMarkupsWhere(filter, 'agent')
+          if (done === null) return { error: 'the delete did not go through; nothing was deleted' }
+          return {
+            deleted: done.deleted, byKind: done.byKind, remaining: done.remaining,
+            ...(unknownIds.length > 0 ? { notFound: unknownIds } : {}),
+            note: 'one undo step: redbeam_undo brings them all back',
+          }
+        }
+
+        case 'delete_scope': {
+          const ids = Array.isArray(params['scopeIds']) ? (params['scopeIds'] as unknown[]).map(String)
+            : typeof params['scopeId'] === 'string' ? [params['scopeId']] : []
+          if (ids.length === 0) return { error: 'delete_scope needs `scopeId`, or `scopeIds` for several' }
+          const missing = ids.filter((i) => !scopesRef.current.some((x) => x.id === i))
+          if (missing.length > 0) return { error: `no live scope ${missing.join(', ')}; list_scopes gives the ids` }
+          const done = await deleteScopes(ids, 'agent')
+          if (done === null) return { error: 'the delete did not go through; nothing was deleted' }
+          return { deleted: done.scopes, markupsDeleted: done.markups, note: 'one undo step: redbeam_undo brings the scopes and their markups back' }
         }
 
         case 'set_calibration': {
@@ -14393,6 +14569,8 @@ export default function Workspace({
           )
         })()}
 
+        <ConfirmDialog request={confirmAsk} onClose={closeConfirm} />
+
         {report !== null && (
           <ReportDialog
             onClose={() => setReport(null)}
@@ -14658,6 +14836,8 @@ export default function Workspace({
         onRenameEstimate={(id, name) => void renameEstimateBy(id, name)}
         onDeleteEstimate={(id) => void deleteEstimateBy(id)}
         onRemoveScope={(eid, sid) => void removeScopeBy(eid, sid)}
+        onDeleteScope={askDeleteScope}
+        onDeleteAllMarkups={askDeleteAllMarkups}
         onSaveScope={(sc) => void saveScope(sc)}
         bill={{
           entries: pieces,

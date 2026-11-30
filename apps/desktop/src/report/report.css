@@ -233,3 +233,10 @@
 @media (prefers-reduced-motion: reduce) {
   .rpt, .rpt-card, .rpt-sentmark { animation: none; }
 }
+
+/* ConfirmDialog (shell/ConfirmDialog.tsx): a short card with a danger action. */
+.rpt-card.confirm { width: min(440px, 100%); }
+.rpt-card.confirm .rpt-headtext p { color: var(--rb-ink-2); font-size: var(--rb-body); line-height: 20px; margin-top: 4px; }
+.rpt-mark.danger { background: color-mix(in srgb, var(--rb-bad) 16%, transparent); color: var(--rb-bad); }
+.rpt-btn.primary.danger { background: var(--rb-bad); color: var(--rb-accent-ink); }
+.rpt-btn.primary.danger:hover { background: color-mix(in srgb, var(--rb-bad) 90%, var(--rb-accent-ink)); }

@@ -17,7 +17,7 @@
  *   single one goes out as itself, so its undo label stays specific.
  */
 import {
-  batch, createMarkup, reassignScope, removeMarkup, type Command,
+  batch, createMarkup, reassignScope, removeMarkup, removeScope, type Command,
 } from '@redbeam/store'
 
 /** What these builders need of a markup. `content` is the per-kind payload (a dimension's label). */
@@ -66,11 +66,66 @@ export function asOneStep(label: string, cmds: Command[]): Command | null {
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /** Delete these markups. Each carries its sheet, so undo can say where they came back. */
-export function deleteMarkupsCommand(markups: readonly BatchMarkup[]): Command | null {
+export function deleteMarkupsCommand(markups: readonly BatchMarkup[], origin = 'user'): Command | null {
   const cmds = markups.map((m) => removeMarkup({
-    id: m.id, kind: m.kind, origin: 'user', documentId: m.documentId, pageId: m.pageId,
+    id: m.id, kind: m.kind, origin, documentId: m.documentId, pageId: m.pageId,
   }))
   return asOneStep(`delete ${plural(cmds.length, 'markup')}`, cmds)
+}
+
+/**
+ * Which markups a bulk delete takes (Osaze, 2026-11-30: an agent clearing a
+ * file one markup per call took over 15 minutes for 748). Every filter given
+ * must match; `all` alone takes everything. Nothing given takes nothing, so a
+ * call with a typo in its filter never empties a file.
+ */
+export interface DeleteFilter {
+  all?: boolean
+  ids?: readonly string[]
+  scopeIds?: readonly string[]
+  kinds?: readonly string[]
+  pageIds?: readonly string[]
+}
+
+export function pickForDelete<M extends BatchMarkup>(markups: readonly M[], f: DeleteFilter): M[] {
+  const ids = f.ids === undefined ? null : new Set(f.ids)
+  const scopes = f.scopeIds === undefined ? null : new Set(f.scopeIds)
+  const kinds = f.kinds === undefined ? null : new Set(f.kinds)
+  const pages = f.pageIds === undefined ? null : new Set(f.pageIds)
+  if (f.all !== true && ids === null && scopes === null && kinds === null && pages === null) return []
+  const seen = new Set<string>()
+  return markups.filter((m) => {
+    if (seen.has(m.id)) return false
+    seen.add(m.id)
+    return (ids === null || ids.has(m.id))
+      && (scopes === null || (m.scopeId !== null && scopes.has(m.scopeId)))
+      && (kinds === null || kinds.has(m.kind))
+      && (pages === null || pages.has(m.pageId))
+  })
+}
+
+/**
+ * Delete scopes and every markup in them, as ONE undo step: what "pick a
+ * scope, press Delete, and it is gone" means (Osaze, 2026-11-30). Each scope
+ * is taken out of its round (archived, as removing a scope always is), so
+ * Ctrl+Z brings the scope and its markups back together.
+ */
+export function deleteScopesCommand(
+  scopes: ReadonlyArray<{ id: string; label: string; estimateId: string | null }>,
+  markups: readonly BatchMarkup[],
+  origin = 'user',
+): Command | null {
+  if (scopes.length === 0) return null
+  const ids = new Set(scopes.map((s) => s.id))
+  const mine = markups.filter((m) => m.scopeId !== null && ids.has(m.scopeId))
+  const cmds: Command[] = mine.map((m) => removeMarkup({
+    id: m.id, kind: m.kind, origin, documentId: m.documentId, pageId: m.pageId,
+  }))
+  for (const s of scopes) cmds.push(removeScope(s.estimateId, s.id, `delete ${s.label}`, origin))
+  const label = scopes.length === 1
+    ? `delete ${scopes[0]!.label} and ${plural(mine.length, 'markup')}`
+    : `delete ${plural(scopes.length, 'scope')} and ${plural(mine.length, 'markup')}`
+  return batch(label, cmds)
 }
 
 /**
