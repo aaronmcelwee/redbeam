@@ -44,7 +44,7 @@
  */
 import type { SqlDriver } from '@redbeam/store'
 import { pageIdFor } from '@redbeam/store'
-import { hash53, nmOfKey, type SheetEmbedReading, type SliceTables } from './sheetEmbed.js'
+import { annotKeyOf, hash53, nmOfKey, type SheetEmbedReading, type SliceTables } from './sheetEmbed.js'
 import { markupRev } from './drawingEmbed.js'
 import type { AnnotRewrite } from './annotRewrite.js'
 
@@ -162,6 +162,7 @@ export async function adoptedTables(
   const rewrite: AnnotRewrite[] = []
   const rebase: Rebase[] = []
   let pageNumbers: Map<string, number> | null = null
+  const takeoff: Array<{ row: Row, key: string, still: boolean }> = []
   for (const row of live) {
     const a = adoptionOf(row.content_json)
     if (a === null) { kept.push(row as unknown as Record<string, unknown>); continue }
@@ -182,21 +183,33 @@ export async function adoptedTables(
       rebase.push({ id: row.id, rev: markupRev(row), color: held?.color ?? held?.fileColor ?? null })
       continue
     }
-    if (untouched(row)) { keepNm.add(a.nm); continue }
-    retire.add(a.nm)
-    kept.push(row as unknown as Record<string, unknown>)
+    takeoff.push({ row, key: annotKeyOf(a.nm), still: untouched(row) })
   }
+  /*
+   * A count's points are one annotation (`NM#0`, `NM#1`, …). Once any of
+   * them changes, or goes, the annotation comes off the sheet whole, so
+   * every point still standing is written as REDBEAM's: taking it off for
+   * one point and leaving the rest unwritten would lose them.
+   */
+  const changed = new Set(takeoff.filter((t) => !t.still).map((t) => t.key))
   let gone: Array<{ content_json: string | null }> = []
   try {
     gone = await db.all<{ content_json: string | null }>(
       'SELECT content_json FROM markups WHERE document_id = ? AND deleted_at IS NOT NULL AND content_json LIKE ?',
       [documentId, '%"adopted"%'])
   } catch { gone = [] }
+  const goneKeys = new Set<string>()
   for (const g of gone) {
     const a = adoptionOf(g.content_json)
     // Already off the sheet since a save recorded it gone: nothing to retire.
-    if (a !== null && a.gone === undefined) retire.add(a.nm)
+    if (a !== null && a.gone === undefined) goneKeys.add(annotKeyOf(a.nm))
   }
+  for (const t of takeoff) {
+    if (t.still && !changed.has(t.key) && !goneKeys.has(t.key)) { keepNm.add(t.key); continue }
+    retire.add(t.key)
+    kept.push(t.row as unknown as Record<string, unknown>)
+  }
+  for (const k of goneKeys) retire.add(k)
   for (const nm of keepNm) retire.delete(nm)
   if (kept.length === live.length && retire.size === 0) return { tables, retire: [], rewrite, rebase }
   return { tables: { ...tables, markups: kept }, retire: [...retire].sort(), rewrite, rebase }
@@ -241,7 +254,7 @@ export async function rebaseAdopted(
   for (const row of rows) {
     if (row.deleted_at === null) continue
     const a = adoptionOf(row.content_json)
-    const refs = a === null ? undefined : retired?.[a.nm]
+    const refs = a === null ? undefined : retired?.[a.nm] ?? retired?.[annotKeyOf(a.nm)]
     const c = contentOf(row.content_json)
     if (refs === undefined || refs.length === 0 || c === null) continue
     await save(row.id, { ...c, adopted: { ...(c['adopted'] as Record<string, unknown>), gone: [...refs] } })
@@ -293,6 +306,8 @@ export async function adoptForeignAnnots(
       const content = {
         source: 'pdf-annotation', subtype: f.subtype, subject: f.subject, label: f.label,
         contents: f.contents, author: f.author, color: f.color,
+        ...(f.layer === '' ? {} : { layer: f.layer }), measured: f.measured,
+        ...(f.outline === undefined ? {} : { outline: f.outline }),
         ...(annot === null ? {} : { annot }),
         adopted: { nm: f.key, rev },
       }
@@ -302,6 +317,13 @@ export async function adoptForeignAnnots(
         // takes the file as it is now, whatever another app did since.
         if (f.kind === 'annot' && prior.kind === 'annot' && prior.deleted_at === null && untouched(prior)) {
           await db.run('UPDATE markups SET geometry_json = ?, content_json = ? WHERE id = ?', [geometry, JSON.stringify(content), id])
+        } else if (prior.deleted_at === null && prior.kind !== f.kind && prior.kind !== 'annot' && untouched(prior)) {
+          // Adopted by an older REDBEAM as takeoff (a plain rectangle as an
+          // area) and never touched since: it is whatever it is read as now.
+          // Nothing of it was ever written, so the file is not affected.
+          await db.run('UPDATE markups SET kind = ?, geometry_json = ?, content_json = ?, review_state = ? WHERE id = ?',
+            [f.kind, geometry, JSON.stringify(content), f.kind === 'annot' ? 'accepted' : 'proposed', id])
+          if (f.kind === 'annot') out.held++
         }
         continue
       }
@@ -324,4 +346,58 @@ export async function adoptForeignAnnots(
     throw err
   }
   return out
+}
+
+/**
+ * Bluebeam's scales, on the sheets REDBEAM has none for. Aaron, 2026-11-30:
+ * use Bluebeam's scale on any sheet REDBEAM hasn't calibrated, and keep
+ * REDBEAM's where both exist. Regions follow the same rule, sheet by sheet:
+ * a sheet with any scale region of REDBEAM's keeps its own. Returns the
+ * sheets (zero-based) that took Bluebeam's scale.
+ */
+export async function adoptForeignScales(
+  db: SqlDriver,
+  documentId: string,
+  reading: Pick<SheetEmbedReading, 'foreignScales'>,
+): Promise<number[]> {
+  const sheets = reading.foreignScales ?? []
+  if (sheets.length === 0) return []
+  const now = new Date().toISOString()
+  const took: number[] = []
+  await db.exec('BEGIN')
+  try {
+    for (const sheet of sheets) {
+      const pageId = pageIdFor(documentId, sheet.pageIndex)
+      await db.run(
+        `INSERT OR IGNORE INTO pages(id, document_id, page_number, width_pdf_points, height_pdf_points, created_at, updated_at)
+         VALUES(?,?,?,?,?,?,?)`, [pageId, documentId, sheet.pageIndex, sheet.width, sheet.height, now, now])
+      let any = false
+      // Revu: the last viewport that contains a point wins, so the last whole-sheet one is the sheet's.
+      const whole = [...sheet.scales].reverse().find((s) => s.rect === null)
+      const cal = await db.all<{ n: number }>('SELECT COUNT(*) AS n FROM calibrations WHERE page_id = ?', [pageId])
+      if (whole !== undefined && (cal[0]?.n ?? 0) === 0) {
+        await db.run(
+          `INSERT OR IGNORE INTO calibrations(id, document_id, page_id, feet_per_pdf_point, source, created_at, updated_at)
+           VALUES(?,?,?,?,?,?,?)`, [`cal-bb-${pageId}`, documentId, pageId, whole.feetPerPoint, 'bluebeam', now, now])
+        any = true
+      }
+      const regions = sheet.scales.filter((s) => s.rect !== null)
+      const have = await db.all<{ n: number }>('SELECT COUNT(*) AS n FROM scale_regions WHERE page_id = ?', [pageId])
+      if (regions.length > 0 && (have[0]?.n ?? 0) === 0) {
+        for (const [i, s] of regions.entries()) {
+          await db.run(
+            `INSERT INTO scale_regions(id, document_id, page_id, label, x0, y0, x1, y1, feet_per_pdf_point, source, created_at, updated_at)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+            [`sr-bb-${pageId}-${i}`, documentId, pageId, s.label, s.rect!.x0, s.rect!.y0, s.rect!.x1, s.rect!.y1, s.feetPerPoint, 'bluebeam', now, now])
+        }
+        any = true
+      }
+      if (any) took.push(sheet.pageIndex)
+    }
+    await db.exec('COMMIT')
+  } catch (err) {
+    await db.exec('ROLLBACK')
+    throw err
+  }
+  return took
 }

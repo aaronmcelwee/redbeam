@@ -48,8 +48,10 @@
     project_read_document: async (a) => {
       const key = String(a.relativePath ?? '')
       if (key.includes('Broken')) return new Uint8Array([1, 2, 3])
-      // A path containing "Held" is a sheet marked up in Bluebeam (fixtures/ui/held.pdf).
-      if (!files.has(key)) files.set(key, new Uint8Array(await (await fetch(key.includes('Held') ? '/__held.pdf' : '/__sweep.pdf')).arrayBuffer()))
+      // A path containing "Held" is a sheet marked up in Bluebeam (fixtures/ui/held.pdf);
+      // one containing "Bluebeam", a Bluebeam takeoff (fixtures/ui/bluebeam.pdf).
+      const src = key.includes('Held') ? '/__held.pdf' : key.includes('Bluebeam') ? '/__bluebeam.pdf' : '/__sweep.pdf'
+      if (!files.has(key)) files.set(key, new Uint8Array(await (await fetch(src)).arrayBuffer()))
       // A copy: the app hands what it reads to the PDF worker, which detaches it.
       return files.get(key).slice()
     },

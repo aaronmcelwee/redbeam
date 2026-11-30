@@ -11,12 +11,20 @@ export const LINK_COLOR = '#1a73e8'
  * dashed with a faint fill, so a takeoff that counts reads differently from
  * one waiting on somebody's yes.
  */
+/** The colour an imported markup carried in its own app, when it carried one. */
+function importedColour(m: Markup): string | undefined {
+  const c = (m as Markup & { content?: { adopted?: unknown, color?: unknown } }).content
+  return c?.adopted !== undefined && typeof c.color === 'string' && /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : undefined
+}
+
 export function toOverlay(markups: Markup[], scopes: Scope[], pending: ReadonlySet<string> = new Set()): OverlaySet {
   const colorOf = new Map(scopes.map((s) => [s.id, s.color]))
   const set: OverlaySet = { polygons: [], lines: [], dots: [] }
 
   for (const m of markups) {
-    const color = (m.scopeId ? colorOf.get(m.scopeId) : undefined) ?? FALLBACK
+    // A Bluebeam markup waiting for a scope keeps the colour it had in Bluebeam.
+    const own = m.scopeId === null ? importedColour(m) : undefined
+    const color = (m.scopeId ? colorOf.get(m.scopeId) : undefined) ?? own ?? FALLBACK
     // An area is its outline less its cuts (cuts.ts): drawn as that shape,
     // so a cut across the edge is a notch and not a ring drawn outside it.
     const region = m.kind === 'area' && m.rings.length > 1 ? areaRegion(m.rings) : m.rings

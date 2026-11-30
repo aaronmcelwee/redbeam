@@ -8,7 +8,7 @@ import {
   ensureDocumentAndPage, listMarkups, upsertScope, getCalibration, listActivity,
 } from './repo.js'
 import {
-  UndoStack, createMarkup, removeMarkup, editGeometry, reassignScope, setCalibration, batch,
+  UndoStack, createMarkup, removeMarkup, editGeometry, reassignScope, setCalibration, batch, sortImported,
 } from './commands.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -476,5 +476,28 @@ describe('command origin', () => {
     const c = setCalibration('d', 'p', null, 0.5, 'preset:arch-1-8', 'user')
     expect(c.record.origin).toBe('user')
     expect(c.record.after).toMatchObject({ source: 'preset:arch-1-8' })
+  })
+})
+
+describe('sort imported markups', () => {
+  it('scopes, accepts and reshapes in one step; undo archives the scopes it made, redo brings them back', async () => {
+    await stack.run(createMarkup({ ...markup('bb1'), kind: 'annot', reviewState: 'accepted' as const }))
+    await upsertScope(db, { id: 's-new', label: 'ACT-1', scopeType: 'area', color: '#0080bf', specifications: {}, archivedAt: null })
+    await stack.run(sortImported([{
+      id: 'bb1', documentId: 'doc-1', pageId: 'page-1',
+      before: { scopeId: null, reviewState: 'accepted', kind: 'annot', rings: ringA },
+      after: { scopeId: 's-new', reviewState: 'accepted', kind: 'area', rings: ringB },
+    }], [{ id: 's-new', estimateId: null }], 'sort 1 Bluebeam markup into 1 scope'))
+    const live = async () => (await db.all<{ n: number }>('SELECT COUNT(*) AS n FROM scopes WHERE archived_at IS NULL'))[0]!.n
+    let [m] = await listMarkups(db)
+    expect([m!.kind, m!.scopeId, m!.rings]).toEqual(['area', 's-new', ringB])
+    await stack.undo()
+    ;[m] = await listMarkups(db)
+    expect([m!.kind, m!.scopeId, m!.rings]).toEqual(['annot', null, ringA])
+    expect(await live()).toBe(0)
+    await stack.redo()
+    ;[m] = await listMarkups(db)
+    expect([m!.kind, m!.scopeId]).toEqual(['area', 's-new'])
+    expect(await live()).toBe(1)
   })
 })

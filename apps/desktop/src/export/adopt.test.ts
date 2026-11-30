@@ -3,8 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFString, decodePDFRawStream } from 'pdf-lib'
-import { ingestDocuments, listMarkups, migrate, SqlJsDriver, type Migration } from '@redbeam/store'
-import { adoptForeignAnnots, adoptedId, untouched } from './adopt.js'
+import { ingestDocuments, listMarkups, migrate, sortImported, SqlJsDriver, type Migration } from '@redbeam/store'
+import { adoptForeignAnnots, adoptForeignScales, adoptedId, untouched } from './adopt.js'
 import { embedDrawing, type DrawingFile } from './drawingEmbed.js'
 import { readSheetEmbed } from './sheetEmbed.js'
 
@@ -403,5 +403,140 @@ describe('other apps\' markups held in place (Kenneth, 2026-11-26)', () => {
     const back = await PDFDocument.load(file.bytes)
     const count = (i: number) => (back.getPage(i).node.lookup(PDFName.of('Annots')) as PDFArray).size()
     expect([count(0), count(1)]).toEqual([1, 1])
+  })
+})
+
+/*
+ * Aaron, 2026-11-30: coloured rectangles marking the sections of a spec
+ * package came in as areas and made the sheet ask for a scale. Only Revu's
+ * measurements are takeoff; its counts are counted.
+ */
+describe('only Bluebeam measurements are takeoff', () => {
+  let db: SqlJsDriver
+  let docId: string
+  beforeEach(async () => { ({ db, docId } = await freshDb()) })
+
+  async function sheet(): Promise<Uint8Array> {
+    const d = await PDFDocument.create()
+    const page = d.addPage([2592, 1728])
+    const ctx = d.context
+    const layer = ctx.register(ctx.obj({ Type: 'OCG', Name: PDFString.of('Spec sections') }))
+    const annots = [
+      ctx.obj({ Type: 'Annot', Subtype: 'Square', NM: PDFString.of('PLAINSQUAREAAAAA'), Subj: PDFString.of('Rectangle'),
+        Rect: [100, 100, 400, 300], C: [0, 1, 0], OC: layer }),
+      ctx.obj({ Type: 'Annot', Subtype: 'Polygon', NM: PDFString.of('PLAINPOLYGONAAAA'), Subj: PDFString.of('Polygon'),
+        Rect: [500, 100, 800, 300], Vertices: [500, 100, 800, 100, 800, 300], C: [0, 1, 0] }),
+      ctx.obj({ Type: 'Annot', Subtype: 'PolyLine', NM: PDFString.of('PLAINPOLYLINEAAA'), Subj: PDFString.of('Polyline'),
+        Rect: [100, 500, 400, 600], Vertices: [100, 500, 400, 600], C: [0, 0, 1] }),
+      ctx.obj({ Type: 'Annot', Subtype: 'Polygon', NM: PDFString.of('AREAMEASUREAAAAA'), IT: 'PolygonDimension',
+        Subj: PDFString.of('Area Measurement'), Label: PDFString.of('ACT-1'),
+        Rect: [1000, 100, 1300, 300], Vertices: [1000, 100, 1300, 100, 1300, 300, 1000, 300], C: [0, 0.5, 0.75] }),
+      ctx.obj({ Type: 'Annot', Subtype: 'Polygon', NM: PDFString.of('COUNTTHREEAAAAAA'), Subj: PDFString.of('Count Measurement'),
+        MeasurementTypes: 8192 | 128, Rect: [1500, 1000, 1700, 1100], Vertices: [1500, 1000, 1600, 1050, 1700, 1100], C: [1, 0, 0] }),
+      ctx.obj({ Type: 'Annot', Subtype: 'Circle', NM: PDFString.of('COUNTONEAAAAAAAA'), Subj: PDFString.of('Count Measurement'),
+        Rect: [1800, 1000, 1820, 1020], C: [1, 0, 0] }),
+    ].map((a) => ctx.register(a))
+    page.node.set(PDFName.of('Annots'), ctx.obj(annots))
+    return d.save()
+  }
+
+  const embed = (file: DrawingFile) => embedDrawing({
+    db, documentId: docId, relativePath: 'A-101.pdf', displayName: 'A-101.pdf', appVersion: 'test', file, allScopes: true,
+  })
+
+  it('plain shapes are held; measurements are pending takeoff; counts are one markup per point', async () => {
+    const reading = await readSheetEmbed(await sheet())
+    expect(reading.adoptable.map((a) => [a.key, a.kind, a.measured])).toEqual([
+      ['PLAINSQUAREAAAAA', 'annot', false], ['PLAINPOLYGONAAAA', 'annot', false], ['PLAINPOLYLINEAAA', 'annot', false],
+      ['AREAMEASUREAAAAA', 'area', true],
+      ['COUNTTHREEAAAAAA#0', 'count', true], ['COUNTTHREEAAAAAA#1', 'count', true], ['COUNTTHREEAAAAAA#2', 'count', true],
+      ['COUNTONEAAAAAAAA', 'count', true],
+    ])
+    expect(reading.adoptable[0]!.layer).toBe('Spec sections')
+    await adoptForeignAnnots(db, docId, reading)
+    const rows = await db.all<{ kind: string, review_state: string }>('SELECT kind, review_state FROM markups ORDER BY kind')
+    expect(rows.filter((r) => r.review_state === 'proposed').map((r) => r.kind).sort()).toEqual(['area', 'count', 'count', 'count', 'count'])
+    expect(rows.filter((r) => r.kind === 'annot').every((r) => r.review_state === 'accepted')).toBe(true)
+  })
+
+  it('a plain rectangle an older REDBEAM adopted as an area is held once it opens again', async () => {
+    const reading = await readSheetEmbed(await sheet())
+    // As 0.3.56-0.3.147 read it: an area.
+    const old = { ...reading, adoptable: reading.adoptable.map((a) => a.key === 'PLAINSQUAREAAAAA'
+      ? { ...a, kind: 'area' as const, rings: [[{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.1 }, { x: 0.2, y: 0.2 }, { x: 0.1, y: 0.2 }]] } : a) }
+    await adoptForeignAnnots(db, docId, old)
+    const id = adoptedId(docId, 'PLAINSQUAREAAAAA')
+    expect((await db.all<{ kind: string }>('SELECT kind FROM markups WHERE id = ?', [id]))[0]!.kind).toBe('area')
+    await adoptForeignAnnots(db, docId, reading)
+    const [row] = await db.all<{ kind: string, review_state: string }>('SELECT kind, review_state FROM markups WHERE id = ?', [id])
+    expect(row).toEqual({ kind: 'annot', review_state: 'accepted' })
+  })
+
+  it('one point of a count given a scope: the count leaves the sheet whole and every point is written', async () => {
+    const file = memoryFile(await sheet())
+    await adoptForeignAnnots(db, docId, await readSheetEmbed(file.bytes))
+    expect((await embed(file)).kind).toBe('nothing-to-embed')
+    await db.run(`INSERT INTO scopes(id,label,scope_type,color,specifications_json,created_at,updated_at)
+      VALUES('s1','Lights','ceiling','#d12f2f','{}',?,?)`, [NOW, NOW])
+    await db.run("UPDATE markups SET scope_id = 's1', review_state = 'accepted' WHERE id = ?", [adoptedId(docId, 'COUNTTHREEAAAAAA#1')])
+    expect((await embed(file)).kind).toBe('written')
+    const nms = await nmsOn(file.bytes)
+    expect(nms).not.toContain('COUNTTHREEAAAAAA')
+    // The single-point count, the plain shapes and the area are untouched.
+    expect(nms).toEqual(expect.arrayContaining(['PLAINSQUAREAAAAA', 'AREAMEASUREAAAAA', 'COUNTONEAAAAAAAA']))
+    const back = await readSheetEmbed(file.bytes)
+    const written = back.redbeamAnnots.length
+    expect(written).toBeGreaterThanOrEqual(3)
+  })
+
+  it('a plain square sorted into a scope becomes its outline as takeoff, and the save replaces it', async () => {
+    const file = memoryFile(await sheet())
+    await adoptForeignAnnots(db, docId, await readSheetEmbed(file.bytes))
+    await db.run(`INSERT INTO scopes(id,label,scope_type,color,specifications_json,created_at,updated_at)
+      VALUES('s2','Spec 09 51 00','area','#33b333','{}',?,?)`, [NOW, NOW])
+    const id = adoptedId(docId, 'PLAINSQUAREAAAAA')
+    const row = (await listMarkups(db, { documentId: docId, reviewStates: ['accepted'] })).find((r) => r.id === id)!
+    const outline = (row.content as { outline?: { kind: string, rings: typeof row.rings } }).outline!
+    expect(outline.kind).toBe('area')
+    const cmd = sortImported([{
+      id, documentId: docId, pageId: row.pageId,
+      before: { scopeId: null, reviewState: 'accepted', kind: 'annot', rings: row.rings },
+      after: { scopeId: 's2', reviewState: 'accepted', kind: 'area', rings: outline.rings },
+    }], [], 'sort 1 Bluebeam markup into 1 scope')
+    await cmd.apply(db)
+    expect((await db.all<{ kind: string, scope_id: string }>('SELECT kind, scope_id FROM markups WHERE id = ?', [id]))[0])
+      .toEqual({ kind: 'area', scope_id: 's2' })
+    expect((await embed(file)).kind).toBe('written')
+    expect(await nmsOn(file.bytes)).not.toContain('PLAINSQUAREAAAAA')
+    // Undo puts it back as Bluebeam's rectangle.
+    await cmd.revert(db)
+    expect((await db.all<{ kind: string, scope_id: string | null }>('SELECT kind, scope_id FROM markups WHERE id = ?', [id]))[0])
+      .toEqual({ kind: 'annot', scope_id: null })
+  })
+
+  it("Bluebeam's own sheet scale and viewports scale a sheet that has none", async () => {
+    const d = await PDFDocument.create()
+    const page = d.addPage([2592, 1728])
+    const ctx = d.context
+    const measure = (c: number, u: string) => ctx.obj({ Type: 'Measure', Subtype: 'RL', R: PDFString.of('1/8" = 1\'-0"'),
+      X: [ctx.obj({ Type: 'NumberFormat', U: PDFString.of(u), C: c })] })
+    page.node.set(PDFName.of('VP'), ctx.obj([
+      ctx.obj({ Type: 'Viewport', Name: PDFString.of('Viewport'), BBox: [0, 0, 2592, 1728], Measure: measure(1 / 9, 'ft') }),
+      ctx.obj({ Type: 'Viewport', Name: PDFString.of('Detail 4'), BBox: [1800, 100, 2500, 600], Measure: measure(0.5, 'in') }),
+    ]))
+    const reading = await readSheetEmbed(await d.save())
+    expect(reading.foreignScales?.[0]?.scales.length).toBe(2)
+    expect(await adoptForeignScales(db, docId, reading)).toEqual([0])
+    const cal = await db.all<{ feet_per_pdf_point: number, source: string }>('SELECT feet_per_pdf_point, source FROM calibrations')
+    expect(cal).toHaveLength(1)
+    expect(cal[0]!.feet_per_pdf_point).toBeCloseTo(1 / 9)
+    expect(cal[0]!.source).toBe('bluebeam')
+    const regions = await db.all<{ label: string, feet_per_pdf_point: number, x0: number }>('SELECT label, feet_per_pdf_point, x0 FROM scale_regions')
+    expect(regions).toHaveLength(1)
+    expect(regions[0]!.label).toBe('Detail 4')
+    expect(regions[0]!.feet_per_pdf_point).toBeCloseTo(0.5 / 12)
+    expect(regions[0]!.x0).toBeCloseTo(1800 / 2592)
+    // Opened again: a scale already there is never overwritten.
+    expect(await adoptForeignScales(db, docId, reading)).toEqual([])
   })
 })

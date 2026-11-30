@@ -55,6 +55,7 @@ export type UndoOpKind =
   | 'edit_annot_color'
   | 'edit_content'
   | 'remove_scope'
+  | 'sort_imported'
   | 'batch'
 
 /**
@@ -372,6 +373,72 @@ export function removeScope(
        VALUES(?,?,?,?,?)`,
       [estimateId, scopeId, null, at, new Date().toISOString()],
     )
+  }
+}
+
+/** One imported markup's place in the takeoff: its scope, whether it counts, and its shape. */
+export interface SortedState {
+  scopeId: string | null
+  reviewState: string
+  kind: string
+  rings: Rings
+}
+
+/**
+ * Sort imported (Bluebeam) markups into scopes as ONE undo step: each one's
+ * scope, its acceptance, and, for a plain shape made takeoff, its kind and
+ * outline. Scopes the sort made for them leave with an undo (archived, as a
+ * removed scope always is) and come back with a redo. Light windows only:
+ * the core's stack has no op for it.
+ */
+export function sortImported(
+  changes: ReadonlyArray<{ id: string, documentId: string, pageId: string, before: SortedState, after: SortedState }>,
+  madeScopes: ReadonlyArray<{ id: string, estimateId: string | null }>,
+  label: string,
+  origin: string = USER,
+): Command {
+  const first = changes[0]
+  const record: UndoRecord = {
+    op: 'sort_imported',
+    label,
+    entityType: 'batch',
+    entityId: null,
+    documentId: first?.documentId ?? null,
+    pageId: first?.pageId ?? null,
+    before: changes.map((c) => ({ id: c.id, ...c.before })),
+    after: { markups: changes.map((c) => ({ id: c.id, ...c.after })), scopes: madeScopes.map((s) => s.id) },
+    origin,
+  }
+  const put = async (db: SqlDriver, id: string, s: SortedState) => {
+    await db.run('UPDATE markups SET scope_id = ?, review_state = ?, kind = ?, geometry_json = ?, updated_at = ? WHERE id = ?',
+      [s.scopeId, s.reviewState, s.kind, JSON.stringify(s.rings), new Date().toISOString(), id])
+  }
+  let applied = 0
+  return {
+    label,
+    record,
+    async apply(db) {
+      // A redo: the scopes the sort made come back first.
+      if (applied++ > 0) {
+        for (const sc of madeScopes) {
+          await setScopeArchived(db, sc.id, false)
+          if (sc.estimateId !== null) {
+            const n = await db.all<{ n: number }>('SELECT COUNT(*) AS n FROM estimate_scopes WHERE estimate_id = ?', [sc.estimateId])
+            await db.run(`INSERT OR IGNORE INTO estimate_scopes(estimate_id, scope_id, copied_from_scope_id, position, created_at)
+              VALUES(?,?,?,?,?)`, [sc.estimateId, sc.id, null, n[0]?.n ?? 0, new Date().toISOString()])
+          }
+        }
+      }
+      for (const c of changes) await put(db, c.id, c.after)
+      await logActivity(db, { eventType: 'markups.sorted', entityType: 'batch', entityId: null, origin, details: { label, markups: changes.length } })
+    },
+    async revert(db) {
+      for (const c of changes) await put(db, c.id, c.before)
+      for (const sc of madeScopes) {
+        if (sc.estimateId === null) await setScopeArchived(db, sc.id, true)
+        else await removeScopeFromEstimate(db, sc.estimateId, sc.id)
+      }
+    },
   }
 }
 
