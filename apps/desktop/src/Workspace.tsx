@@ -8692,9 +8692,10 @@ export default function Workspace({
           if (rawPages !== undefined) {
             const pageIds: string[] = []
             for (const v of rawPages) {
-              const at = pageOf(v)
-              if (typeof at === 'string') return { error: at }
-              pageIds.push(pageIdFor(docIdRef.current, at))
+              // The sheets the agent named, not the current page: `targetPage` (pageIdentity.test.ts).
+              const targetPage = pageOf(v)
+              if (typeof targetPage === 'string') return { error: targetPage }
+              pageIds.push(pageIdFor(docIdRef.current, targetPage))
             }
             filter.pageIds = pageIds
           }
