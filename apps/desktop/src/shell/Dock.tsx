@@ -1,34 +1,16 @@
 /**
- * The dock — TWO floating surfaces in one row over the drawing (boards 1–3b,
- * approved by Aaron 2026-09-18, reassessed against Fluent's CommandBar):
+ * The dock — ONE floating bar over the drawing (option D, approved by Aaron
+ * 2026-12-01): one surface, one height, as narrow as its contents, showing
+ * only what the moment needs. Pan and Select lead it in every state; the
+ * sheet, zoom and scale end it; what is between changes with what you are
+ * doing (ToolPill below says how).
  *
- * 1. the WORK surface: how you read the sheet (pan, select, a one-off
- *    dimension), the scope markups land in, and in takeoff the tools that
- *    make them, with Direction behind a divider and Done at the end;
- * 2. the SHEET surface: where you are — sheet, zoom, and the sheet's scale.
- *
- * Nothing that is not a tool. Layout preview, Specifications and Quantities
- * left on 2026-09-13 (Aaron's QA note): they are commands and sidebar pages,
- * and the prompt and the scope page have them. Each surface's "…" holds only
- * what a narrower drawing shed — never a panel opener.
- *
- * Separate pills because they answer different questions and get reached for
- * at different moments — you move the sheet between every action, pick a tool
- * once and then draw twenty markups, and change sheets between every one of
- * them. Pan stood at the head of the tool row for a while, which said it was
- * a sixth way to make geometry; it is not, it is the resting state, and it is
- * needed whether or not takeoff has been entered. One ROW rather than two
- * because a second floating strip is a second footer, and stacking navigation
- * is what this replaces.
- *
- * Collapse is CSS, not JavaScript: `shell.css` keys tiers off a container
- * query on the viewport, so closing a side panel un-collapses the dock without
- * any resize listener. The only thing this component does about width is put
- * the collapsible items behind `data-collapse` and always render the overflow
- * menu, which the same query reveals.
+ * It replaced two pills, a note-property strip floating over them and a
+ * segment bar at the top of the drawing. Commands and panel openers stay out
+ * of it, as before: they are the prompt's and the sidebar's.
  */
 import { useDismiss } from './dismiss.js'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ScaleRegion, Scope } from '@redbeam/domain'
 import {
   SCALE_PRESETS, feetPerPointForPreset, matchPreset, presetGroups, scaleLabel,
@@ -36,11 +18,11 @@ import {
 } from '@redbeam/domain'
 import type { Tool } from '../draw.js'
 import { DRAWING_COLOR_CHOICES, type DrawingColors } from '../drawingColors.js'
-import { scopeProductLabel } from '@redbeam/domain'
+import { countableKinds, scopeProductLabel } from '@redbeam/domain'
 import {
   Area, Check, ChevronDown, ChevronRight, Compass, Count, Crop, Crosshair, Cursor, Cutout,
-  Ellipsis, Glyph, Hand, Highlighter, Maximize, Minus, Plus, Polyline, Round, Ruler,
-  LinkIcon, OriginPin, RotateSheetCcw, RotateSheetCw, StretchHorizontal, ZoomBox,
+  Glyph, Hand, Highlighter, Maximize, Minus, Move, Plus, Polyline, Round, Ruler, Trash2,
+  LinkIcon, OriginPin, RotateSheetCcw, RotateSheetCw, StretchHorizontal,
   ArrowShape, Callout, CloudShape, EllipseShape, LineShape, PenShape, PolygonShape, RectShape, TextBox,
 } from './icons.js'
 import { shortcutFor } from './sheetKeys.js'
@@ -51,54 +33,44 @@ import { RegionList } from '../scale/RegionList.js'
 import { ScalePicker } from '../scale/ScalePicker.js'
 
 /**
- * The MARKUP tools — the ones that put geometry on the page for a scope.
- *
- * Calibrate and Direction are not here. They are setup: one sets the sheet's
- * scale, the other a scope's orientation, and neither leaves a markup behind.
- * Mixing them in implied that calibrating draws something.
+ * The TAKEOFF tools a scope is measured with. Which of them the bar shows is
+ * the active scope's to say (`countableKinds`): an area scope gets Area and
+ * Cutout, a length scope Linear, a count scope Count. A tool the scope would
+ * ignore is never on offer, so it can never be picked by mistake.
  */
 const TOOLS: Array<{ id: Tool; label: string; title: string; icon: Icon }> = [
   { id: 'area', label: 'Area', title: 'Area: click the corners, or drag a rectangle', icon: Area },
-  // Beside Area: a cutout is the other half of an area takeoff, and it sat
-  // three buttons away from it.
   { id: 'cutout', label: 'Cutout', title: 'Cutout: take a hole out of an area', icon: Cutout },
   { id: 'polyline', label: 'Linear', title: 'Linear: click along a run, Enter to finish', icon: Polyline },
   { id: 'count', label: 'Count', title: 'Count: one click per item', icon: Count },
-  { id: 'shape', label: 'Highlight', title: 'Highlight: drag across what to mark', icon: Highlighter },
 ]
 
+/** Setup for a patterned area scope, in the scope chip's menu. */
+const SETUP: Array<{ id: Tool; label: string; title: string; icon: Icon }> = [
+  { id: 'direction', label: 'Set direction', title: 'Set the way the material runs, drawn as an arrow', icon: Compass },
+  /*
+   * Where an area's pattern starts: its 0,0 (#69), with snapping. The
+   * right-click on an area ("Start the pattern here") stays.
+   */
+  { id: 'origin', label: 'Set pattern start', title: 'Set where an area\'s pattern starts: click its corner, an edge or a point inside it', icon: OriginPin },
+]
+
+/** The tools a takeoff is drawn with, setup included: with one in hand the bar is in its drawing state. */
+const TAKEOFF_TOOLS: ReadonlySet<string> = new Set(['area', 'cutout', 'polyline', 'count', 'direction', 'origin'])
+
 /**
- * The tools that READ the sheet rather than take it off.
- *
- * Pan moves it. Dimension measures one length and leaves a dimension line on
- * the sheet — a fact read off the drawing, not takeoff that reaches a
- * quantity, which is why it is not in the scope's tool row: a dimension
- * belongs to no scope and needs no round to exist. Both are wanted whether or
- * not takeoff has been entered, so their pill is always on screen.
- *
- * `'dimension'` is typed loosely here on purpose: the workspace is gaining the
- * tool in its own `Tool` union, and this row must not have to wait for it.
+ * Pan and Select: always the first two controls, in every state (Aaron,
+ * 2026-12-01). Pan moves the sheet; Select picks markups (Kenneth,
+ * 2026-09-10: "I need a select tool for marquee selections").
  */
-export type ReadTool = 'pan' | 'select' | 'dimension' | 'text' | 'link' | MarkupTool
-const READ_TOOLS: Array<{ id: ReadTool; label: string; title: string; icon: Icon }> = [
+const VIEW_TOOLS: Array<{ id: 'pan' | 'select'; label: string; title: string; icon: Icon }> = [
   { id: 'pan', label: 'Pan', title: 'Move the sheet', icon: Hand },
-  // Marquee selection existed as Shift+drag in Pan and nobody found it.
-  // Kenneth, 2026-09-10: "I need a select tool for marquee selections".
   { id: 'select', label: 'Select', title: 'Select markups: click one, or drag a box around several', icon: Cursor },
-  { id: 'dimension', label: 'Dimension', title: 'Measure one length off the sheet', icon: Ruler },
-  // Kenneth, 2026-11-26: "T should give me a text box". Selecting the
-  // sheet's own words moved into Select: drag over text with no markups.
-  { id: 'text', label: 'Text', title: 'Text box: drag a box, or click, then type', icon: TextBox },
-  // A box that jumps to another sheet (Kenneth #12). With the reading tools:
-  // a link is how the set is read, not takeoff.
-  { id: 'link', label: 'Link', title: 'Link: drag a box over a callout, then pick the sheet it goes to', icon: LinkIcon },
 ]
 
 /**
- * The markup tools: clouds, leaders, shapes and a pen, as one split button
- * beside Text. The face is the last one used, so a run of clouds is one
- * click each; the chevron lists them all. They leave notes with no scope,
- * so like Dimension they need no takeoff and no round.
+ * The markup tools: clouds, leaders, shapes and a pen, as one menu. They
+ * leave notes with no scope, so they need no takeoff.
  */
 export type MarkupTool = 'cloud' | 'callout' | 'arrow' | 'line' | 'rect' | 'ellipse' | 'polygon' | 'pen'
 export const MARKUP_TOOLS: Array<{ id: MarkupTool; label: string; title: string; icon: Icon }> = [
@@ -112,75 +84,29 @@ export const MARKUP_TOOLS: Array<{ id: MarkupTool; label: string; title: string;
   { id: 'pen', label: 'Pen', title: 'Pen: draw freehand', icon: PenShape },
 ]
 
-const LAST_MARKUP_KEY = 'redbeam.last-markup-tool'
-function readLastMarkup(): MarkupTool {
-  try {
-    const v = localStorage.getItem(LAST_MARKUP_KEY)
-    if (MARKUP_TOOLS.some((t) => t.id === v)) return v as MarkupTool
-  } catch { /* default */ }
-  return 'cloud'
-}
+/**
+ * Everything in the Markup menu: a text box, the shapes, then what is read
+ * off the sheet rather than taken off — Highlight, Dimension and Link. None
+ * of them reaches a quantity, which is why none of them is in the takeoff
+ * part of the bar.
+ */
+const MARKUP_MENU: Array<{ id: Tool; label: string; title: string; icon: Icon; sep?: true }> = [
+  // Kenneth, 2026-11-26: "T should give me a text box".
+  { id: 'text', label: 'Text', title: 'Text box: drag a box, or click, then type', icon: TextBox },
+  ...MARKUP_TOOLS.map((m) => ({ ...m, id: m.id as Tool })),
+  { id: 'shape', label: 'Highlight', title: 'Highlight: drag across what to mark; counts nothing', icon: Highlighter, sep: true },
+  { id: 'dimension', label: 'Dimension', title: 'Measure one length and write it on the sheet', icon: Ruler },
+  // A box that jumps to another sheet (Kenneth #12).
+  { id: 'link', label: 'Link', title: 'Link: drag a box over a callout, then pick the sheet it goes to', icon: LinkIcon },
+]
+const MARKUP_MENU_IDS: ReadonlySet<string> = new Set(MARKUP_MENU.map((m) => m.id))
 
 /**
- * The four scales the page-scale popover offers up front.
- *
- * From the workbench comp. A commercial interiors set is drawn at one of these
- * far more often than not; the full twenty-six stay behind a disclosure so the
- * common case is a glance rather than a scroll.
+ * The four scales the page-scale popover offers up front. A commercial
+ * interiors set is drawn at one of these far more often than not; the full
+ * list stays behind a disclosure.
  */
 const COMMON_SCALES = ['arch-1-8', 'arch-1-4', 'metric-50', 'metric-100'] as const
-
-/**
- * Setup tools — things that configure a scope rather than measure it.
- *
- * CALIBRATE IS NOT HERE. Setting a sheet's scale had two entry points that did
- * the same thing: a tool in this row and "Calibrate from the drawing" in the
- * page-scale popover. Two controls for one job, one of them next to the drawing
- * tools where it reads as a way to draw. The scale popover owns it now — it is
- * where the scale is, where the scale is read, and where every other way of
- * setting one already lives.
- */
-const SETUP: Array<{ id: Tool; label: string; title: string; icon: Icon }> = [
-  {
-    id: 'direction',
-    label: 'Direction',
-    title: 'Set the orientation the material runs, for the active scope',
-    icon: Compass,
-  },
-  /*
-   * Where an area's pattern starts: its 0,0. It was only a right-click on the
-   * area ("Start the pattern here"), with no snapping to what is drawn. Aaron
-   * (#69): "I want to be able to use an actual tool with snap functionality
-   * to select that point instead." The right-click stays.
-   */
-  {
-    id: 'origin',
-    label: 'Origin',
-    title: 'Set where an area\'s pattern starts: click its corner, an edge or a point inside it',
-    icon: OriginPin,
-  },
-]
-
-/**
- * How the dock names its tools (#71): beside each icon when the row has room,
- * in a small caption under it when it does not, then with the sheet controls
- * moved up a row to give the tools the whole width, and icons alone only
- * when even that overflows.
- */
-export type LabelTier = 'all' | 'stacked' | 'wrapped' | 'none'
-
-/** The next tier down when a row overflows. */
-export function nextLabelTier(t: LabelTier): LabelTier {
-  return t === 'all' ? 'stacked' : t === 'stacked' ? 'wrapped' : 'none'
-}
-
-/** Whether any group of the dock is narrower than what it holds. */
-export function dockOverflows(dock: Element): boolean {
-  for (const g of Array.from(dock.children)) {
-    if (g instanceof HTMLElement && g.scrollWidth > g.clientWidth + 1) return true
-  }
-  return false
-}
 
 /** A tooltip with the key that arms the tool, when it has one (#68). */
 export function toolTitle(id: string, title: string): string {
@@ -190,11 +116,64 @@ export function toolTitle(id: string, title: string): string {
 
 // --------------------------------------------------------------- menus --
 
+/**
+ * A dock button that opens a menu above it. The menu is anchored to the
+ * button and kept inside the viewport (popover.ts); a click outside closes it.
+ */
+function MenuButton({
+  className = 'dockbtn', face, title, label, menuLabel, disabled = false, align = 'left', menuClass = '', role = 'menu', style, children,
+}: {
+  className?: string
+  face: React.ReactNode
+  title: string
+  label?: string
+  menuLabel: string
+  disabled?: boolean
+  align?: 'left' | 'right'
+  menuClass?: string
+  role?: 'menu' | 'listbox'
+  style?: React.CSSProperties | undefined
+  children: (close: () => void) => React.ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useDismiss(open, () => setOpen(false))
+  const clamp = useClampedPopover<HTMLDivElement>(open)
+  return (
+    <div ref={ref} className="dockmenuwrap">
+      <button
+        className={className}
+        aria-haspopup={role}
+        aria-expanded={open}
+        aria-label={label}
+        title={title}
+        disabled={disabled}
+        style={style}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {face}
+        <Glyph icon={ChevronDown} role="small" style={{ transform: 'rotate(180deg)' }} />
+      </button>
+      {open && (
+        <div className={`dockmenu ${align} ${menuClass}`} role={role} aria-label={menuLabel} ref={clamp.ref} style={clamp.style}>
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  )
+}
 
 // ------------------------------------------------------------ tool pill --
 
-/** A bidding round, as the takeoff pill needs to name and switch it. */
+/** A bidding round, as the scope menu needs to name and switch it. */
 export interface DockEstimate { id: string; name: string }
+
+/** Markups picked with Select or Pan, and what the bar can do with them. */
+export interface DockSelection {
+  count: number
+  /** Move them into a scope, or out of every scope with null. */
+  onMove: (scopeId: string | null) => void
+  onDelete: () => void
+}
 
 export interface ToolPillProps {
   tool: Tool
@@ -202,23 +181,20 @@ export interface ToolPillProps {
   scopes: Scope[]
   activeScope: string | null
   onScope: (id: string) => void
-  /**
-   * Whether the drawing tools are showing.
-   *
-   * The surface rests as the read tools, a scope pill and a Take off button;
-   * the tool row only exists once takeoff has been entered. This is the Qt
-   * build's behaviour (`RedbeamScopeDock::updateTakeoffPresentation`) and it
-   * is the difference between five controls over the drawing and twelve.
-   */
+  /** Whether a takeoff is under way; Done leaves it. */
   takeoff: boolean
   onTakeoff: (on: boolean) => void
   /**
-   * The rounds, the open one, and the way to switch.
-   *
-   * The round is the highest-stakes context in the app — drawing into the
-   * wrong one is silent and expensive — so it is named and switchable where
-   * the drawing happens, not only in the sidebar. Absent when there are no
-   * rounds to switch between.
+   * Take off in this scope: make it active and pick up the tool it is
+   * measured with. The bar's Take off menu and the scope chip both end here.
+   * Absent, picking a scope only makes it active.
+   */
+  onTakeoffIn?: (scopeId: string) => void
+  /** The scope's running total, as the chip shows it ("1,240 SF"), or null with nothing drawn. */
+  scopeTotal?: (scopeId: string) => string | null
+  /**
+   * The rounds, the open one, and the way to switch. Absent when there are
+   * no rounds to switch between.
    */
   estimates?: DockEstimate[]
   /** Light: one file, no rounds, so the scope menu does not head itself with an "Estimate". */
@@ -227,437 +203,349 @@ export interface ToolPillProps {
   onEstimate?: (id: string) => void
   /** Ask the sidebar to add a scope to the open round. */
   onAddScope?: () => void
-  /** Markups per scope, for the row's count. Absent in a harness with none. */
+  /** Markups per scope, for the menu's count. Absent in a harness with none. */
   markupCountFor?: (scopeId: string) => number
   /** Open the estimates panel, for a project with no round yet. */
   onOpenEstimates?: () => void
-  /**
-   * Whether a drawing is open. With none, the read tools and Take off are
-   * disabled in place rather than hidden (board 3, 2026-09-18): the surface
-   * keeps its shape in every state so the hand learns one layout.
-   */
+  /** Whether a drawing is open. With none, the controls are disabled in place. */
   documentOpen?: boolean
+  /** Selected markups. With some selected and Pan or Select in hand, the bar shows what can be done to them. */
+  selection?: DockSelection
   /**
-   * Zoom to a box, as a button beside Pan and Select (#70). It was Z and an
-   * item in the zoom menu, and a report asked for marquee zoom a week after
-   * it shipped. Absent in a harness without it.
+   * The tool's own controls, in the bar beside it: the note properties for a
+   * markup tool or selected notes, Line | Arc | Circle mid-trace, Link all
+   * for the Link tool. One bar, one height: none of them floats on its own.
    */
-  onZoomBox?: () => void
-  /** Whether a zoom box is armed, so the button reads as pressed. */
-  zoomBoxArmed?: boolean
+  options?: React.ReactNode
+  /** A trace is under way: `options` take the tool segment's place and Enter finishes. */
+  tracing?: boolean
 }
 
 /**
- * The WORK surface: how you read the sheet, what you are doing, and the
- * tools that do it — one acrylic surface with separators, not three.
+ * THE BAR (option D, approved by Aaron 2026-12-01): one floating surface,
+ * one height, as narrow as what it holds, showing only what the moment needs.
  *
- * Reassessed against Fluent's CommandBar (boards 1–3b, approved by Aaron
- * 2026-09-18). What changed and why:
+ *   Pan | Select  ·  what you are doing  ·  sheet, zoom, scale
  *
- *  - Pan · Select · Dimension are the first segment. They were a surface of
- *    their own; a CommandBar's groups are separators.
- *  - Labels. Fluent shows icon + label when there is room and drops the label
- *    before the command; the five takeoff tools carry a `.docklabel` that the
- *    stylesheet shows only at the Spacious tier.
- *  - The tool in hand is a FILL (ControlFillColorSecondary) with the Filled
- *    glyph in the accent — a checked AppBarToggleButton — not the 16×3
- *    NavigationView pill it wore, which marks a selected page, not a tool.
- *  - Take off and Done are one slot with two states. Leaving takeoff was an
- *    × at the far end of the tool row, beside Direction, which read as
- *    "undo the last one".
- *  - An overflow. Every tier that sheds a command puts it in this surface's
- *    "…" — Direction from the Compact tier, the two read tools not in hand
- *    from the Minimum tier. A command is never unreachable. (The menu the
- *    dock had before 2026-09-11 held panel openers, which are commands and
- *    sidebar pages; this one holds only what a narrower drawing pushed out.)
+ * Pan and Select are always first and the sheet controls always last; the
+ * middle changes with the state:
  *
- * Which tier applies is CSS — `shell.css` keys it off a container query on
- * the viewport — so the component renders every control and every overflow
- * item, and `data-collapse` / `data-from` say which tier hides or reveals it.
+ *   at rest      Markup ▾  and the primary Take off ▾ (it opens the scopes)
+ *   drawing      the scope chip with its running total, the scope's tools
+ *                (Area | Cutout for an area scope, nothing more for length
+ *                or count, where the scope says what the click does), Done
+ *   mid-trace    Line | Arc | Circle in the tools' place, "Enter to finish"
+ *   markup       the markup type, its properties, Done
+ *   selection    how many, Move to ▾, Delete
+ *
+ * This replaced two pills, a strip of note properties over them and a
+ * segment bar at the top of the drawing — four surfaces at three heights
+ * (Aaron: "a really broken, tacky implementation").
  */
 export function ToolPill({
-  tool, onTool, scopes, activeScope, onScope, takeoff, onTakeoff,
+  tool, onTool, scopes, activeScope, onScope, takeoff, onTakeoff, onTakeoffIn, scopeTotal,
   estimates = [], fileMode = false, openEstimateId = null, onEstimate, onAddScope, markupCountFor, onOpenEstimates,
-  documentOpen = true, onZoomBox, zoomBoxArmed = false,
+  documentOpen = true, selection, options, tracing = false,
 }: ToolPillProps) {
-  const [scopeOpen, setScopeOpen] = useState(false)
-  /*
-   * The round list is folded inside the popover. Switching a round used to
-   * be a row among the scopes and CLOSED the menu, so reaching a scope in
-   * another round took two openings and read as if the menu had misfired.
-   * Now the round is a header that unfolds its alternatives in place; picking
-   * one swaps the scope list beneath it and the menu stays open.
-   */
   const [roundsOpen, setRoundsOpen] = useState(false)
-  const [moreOpen, setMoreOpen] = useState(false)
-  const [markupOpen, setMarkupOpen] = useState(false)
-  const markupRef = useDismiss(markupOpen, () => setMarkupOpen(false))
-  const markupClamp = useClampedPopover<HTMLDivElement>(markupOpen)
-  const [lastMarkup, setLastMarkup] = useState<MarkupTool>(readLastMarkup)
-  useEffect(() => {
-    if (!MARKUP_TOOLS.some((t) => t.id === tool) || tool === lastMarkup) return
-    setLastMarkup(tool as MarkupTool)
-    try { localStorage.setItem(LAST_MARKUP_KEY, tool) } catch { /* remembered for this window only */ }
-  }, [tool, lastMarkup])
-  const lastMarkupTool = MARKUP_TOOLS.find((t) => t.id === lastMarkup) ?? MARKUP_TOOLS[0]!
-  const scopeRef = useDismiss(scopeOpen, () => setScopeOpen(false))
-  const moreRef = useDismiss(moreOpen, () => setMoreOpen(false))
-  /* Anchored to the pill, kept inside the viewport — see popover.ts. */
-  const scopeClamp = useClampedPopover<HTMLDivElement>(scopeOpen)
-  const moreClamp = useClampedPopover<HTMLDivElement>(moreOpen)
   const active = scopes.find((s) => s.id === activeScope) ?? null
   const round = estimates.find((e) => e.id === openEstimateId) ?? null
   const switchable = onEstimate !== undefined && estimates.length > 0
+  const offTitle = (t: string) => (documentOpen ? t : 'Open a drawing first')
+  const pickScope = (id: string) => { if (onTakeoffIn !== undefined) onTakeoffIn(id); else onScope(id) }
 
-  /*
-   * LABELS WHEREVER THEY FIT (#71).
-   *
-   * The names showed only when the drawing itself was 1440px wide — a window
-   * of about 2100px with both panes open — so nobody ever saw them: "toolbar
-   * buttons need labels". Whether they fit depends on the scope's name, the
-   * scale's label and whether takeoff is on, none of which a width breakpoint
-   * knows, so the dock is measured instead. Labels beside the icons first;
-   * if the row overflows, a caption under each icon, which costs about a
-   * third of the width and none of the height; if it still does, icons.
-   * Each step is decided before paint, so the row never shows clipped.
-   * Tooltips name every tool either way.
-   */
-  const workRef = useRef<HTMLDivElement>(null)
-  const [resized, setResized] = useState(0)
-  // Anything that changes what the row holds, or the room it has, starts
-  // again from every label. Derived during render rather than reset in an
-  // effect: a reset and a step in the same commit cancel out, and React then
-  // skips the render that would have measured again.
-  const fitKey = `${takeoff}|${activeScope}|${documentOpen}|${scopes.length}|${resized}`
-  const [fit, setFit] = useState<{ key: string; tier: LabelTier }>({ key: fitKey, tier: 'all' })
-  const labels: LabelTier = fit.key === fitKey ? fit.tier : 'all'
-  useLayoutEffect(() => {
-    const dock = workRef.current?.parentElement
-    if (!dock) return
-    if (labels !== 'none' && dockOverflows(dock)) setFit({ key: fitKey, tier: nextLabelTier(labels) })
-    else if (fit.key !== fitKey) setFit({ key: fitKey, tier: labels })
-  })
-  useEffect(() => {
-    const room = workRef.current?.parentElement?.parentElement
-    if (!room || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => setResized((n) => n + 1))
-    ro.observe(room)
-    return () => ro.disconnect()
-  }, [])
-
-  /*
-   * A tool button: the glyph, Filled when in hand, and a label when the row
-   * has room for it (above). `collapse` names the tier that hides it. Pan, Select and the
-   * takeoff tools are never hidden; Dimension folds at Compact when it is not
-   * in hand, which the stylesheet decides from `aria-pressed`.
-   */
-  const toolButton = (t: { id: Tool | ReadTool; label: string; icon: Icon; title?: string }, collapse?: string, takeoffTool = false) => (
+  const button = (t: { id: Tool; label: string; title: string; icon: Icon }, extra = '') => (
     <button
       key={t.id}
-      className="dockbtn docktool"
-      data-collapse={collapse}
-      data-takeoff={takeoffTool || undefined}
+      className={`dockbtn docktool${extra}`}
       aria-pressed={tool === t.id}
       aria-label={t.label}
-      title={documentOpen ? toolTitle(t.id, t.title ?? t.label) : 'Open a drawing first'}
+      title={offTitle(toolTitle(t.id, t.title ?? t.label))}
       disabled={!documentOpen}
-      onClick={() => onTool(t.id as Tool)}
+      onClick={() => onTool(t.id)}
     >
       <Glyph icon={t.icon} role="inline" filled={tool === t.id} />
       <span className="docklabel">{t.label}</span>
     </button>
   )
 
-  /* What the pill says when no scope is active: the state, not a blank. */
-  const pillText = active?.label
-    ?? (round === null ? 'No round open' : scopes.length === 0 ? 'Add a scope…' : 'Choose a scope…')
-  const wantsScope = active === null && round !== null && scopes.length === 0
-  const takeoffTitle = !documentOpen
-    ? 'Open a drawing first'
-    : round === null
-      ? 'Start a round first'
-      : active === null ? 'Choose a scope first' : `Start takeoff on ${active.label}`
+  /* The round, then its scopes, then the way to add one. */
+  const scopeRows = (close: () => void, onPick: (id: string) => void, checked: string | null) => (
+    <>
+      {!fileMode && <div className="scopemenuest">
+        <span className="menuhead">Estimate</span>
+        <button
+          className="scopemenuswitch"
+          aria-expanded={switchable ? roundsOpen : undefined}
+          disabled={!switchable}
+          title={switchable ? 'Switch round' : undefined}
+          onClick={() => { if (switchable) setRoundsOpen((v) => !v) }}
+        >
+          <Glyph icon={Round} role="row" />
+          <span className="scopemenuname">{round?.name ?? 'No estimate open'}</span>
+          {switchable && estimates.length > 1 && <Glyph icon={ChevronDown} role="small" />}
+        </button>
+      </div>}
+      {switchable && roundsOpen && estimates.map((e) => (
+        <button
+          key={e.id}
+          className="menuitem scopemenuround"
+          role="option"
+          aria-selected={e.id === openEstimateId}
+          onClick={() => { onEstimate(e.id); setRoundsOpen(false) }}
+        >
+          <span className="grow">{e.name}</span>
+          {e.id === openEstimateId && <span className="dockcheck"><Glyph icon={Check} role="small" filled /></span>}
+        </button>
+      ))}
+      {!fileMode && <div className="menusep" />}
+      <div className="menuhead">Scopes</div>
+      {scopes.length === 0 && (
+        <div className="menunote">
+          <span>
+            {round === null && !fileMode
+              ? 'No estimate is open. Start one in the Estimates panel; scopes live inside it.'
+              : `No scopes in this ${fileMode ? 'file' : 'estimate'} yet. Add one and it becomes the target for what you draw.`}
+          </span>
+        </div>
+      )}
+      {scopes.map((sc) => {
+        const n = markupCountFor?.(sc.id)
+        return (
+          <button
+            key={sc.id}
+            className="menuitem scopemenurow"
+            role="option"
+            aria-selected={sc.id === checked}
+            title={`${sc.label} — ${scopeProductLabel(sc)}${n === undefined ? '' : ` · ${n} markup${n === 1 ? '' : 's'}`}`}
+            onClick={() => { onPick(sc.id); close() }}
+          >
+            <span className="scopedot" style={{ background: sc.color }} aria-hidden="true" />
+            <span className="scopemenutext">
+              <span className="scopemenulabel">{sc.label}</span>
+              <span className="scopemenusub">
+                {scopeProductLabel(sc)}
+                {n !== undefined && ` · ${n} markup${n === 1 ? '' : 's'}`}
+              </span>
+            </span>
+            {sc.id === checked && <span className="dockcheck"><Glyph icon={Check} role="small" filled /></span>}
+          </button>
+        )
+      })}
+      {round === null && !fileMode && onOpenEstimates !== undefined && (
+        <>
+          <div className="menusep" />
+          <button className="menuitem" onClick={() => { onOpenEstimates(); close() }}>
+            <Glyph icon={Round} role="inline" /><span className="grow">Open the estimates panel</span>
+          </button>
+        </>
+      )}
+      {onAddScope !== undefined && (round !== null || fileMode) && (
+        <>
+          <div className="menusep" />
+          <button className="menuitem" onClick={() => { onAddScope(); close() }}>
+            <Glyph icon={Plus} role="inline" /><span className="grow">Add scope…</span>
+          </button>
+        </>
+      )}
+    </>
+  )
 
-  return (
-    /*
-     * Order, left to right: how you move, WHAT this lands in, then what you
-     * draw with, then setup, then out. The scope came after the tools once,
-     * which put the answer to "where does this measurement go" at the far
-     * end of the row from the tool about to make one.
-     */
-    <div ref={workRef} className="dockgroup dockwork" data-labels={labels} role="toolbar" aria-label="Read the sheet and take off">
-      {/*
-        Pan and Select never fold: they are how you get around the sheet and
-        how you pick a markup, and below 900px they vanished whenever the
-        other one was in hand, with no way back except the H and V keys (#31).
-        Dimension still folds there when it is not in hand.
-      */}
-      {READ_TOOLS.map((t) => (
-        <Fragment key={t.id}>
-          {toolButton(t, t.id === 'dimension' ? 'read' : undefined)}
-          {t.id === 'text' && (
-            <div ref={markupRef} className="dockmarkup">
-              {toolButton(lastMarkupTool)}
-              <button
-                className="dockbtn docktool dockmarkupmore"
-                aria-haspopup="menu"
-                aria-expanded={markupOpen}
-                aria-label="More markup tools"
-                title={documentOpen ? 'Clouds, leaders, shapes and the pen' : 'Open a drawing first'}
-                disabled={!documentOpen}
-                onClick={() => setMarkupOpen((v) => !v)}
-              ><Glyph icon={ChevronDown} role="small" style={{ transform: 'rotate(180deg)' }} /></button>
-              {markupOpen && (
-                <div className="dockmenu left" role="menu" aria-label="Markup tools" ref={markupClamp.ref} style={markupClamp.style}>
-                  {MARKUP_TOOLS.map((m) => (
-                    <button
-                      key={m.id}
-                      className="menuitem"
-                      role="menuitemradio"
-                      aria-checked={tool === m.id}
-                      title={toolTitle(m.id, m.title)}
-                      onClick={() => { onTool(m.id as Tool); setMarkupOpen(false) }}
-                    >
-                      <Glyph icon={m.icon} role="inline" filled={tool === m.id} />
-                      <span className="grow">{m.label}</span>
-                      {shortcutFor(m.id) !== null && <span className="menukey">{shortcutFor(m.id)}</span>}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-          {t.id === 'select' && onZoomBox !== undefined && (
-            <button
-              className="dockbtn docktool"
-              aria-pressed={zoomBoxArmed}
-              aria-label="Zoom"
-              title={documentOpen ? 'Zoom to a box: drag around the part to fill the window (Z)' : 'Open a drawing first'}
-              disabled={!documentOpen}
-              onClick={onZoomBox}
-            >
-              <Glyph icon={ZoomBox} role="inline" filled={zoomBoxArmed} />
-              <span className="docklabel">Zoom</span>
-            </button>
-          )}
+  const markupFace = MARKUP_MENU.find((m) => m.id === tool)
+  const markupMenu = (
+    <MenuButton
+      className={markupFace === undefined ? 'dockbtn dockmarkupbtn' : 'dockbtn dockmarkupbtn current'}
+      face={markupFace === undefined
+        ? <><Glyph icon={CloudShape} role="inline" /><span className="docklabel">Markup</span></>
+        : <><Glyph icon={markupFace.icon} role="inline" filled /><span className="docklabel">{markupFace.label}</span></>}
+      title={offTitle(markupFace === undefined ? 'Text, clouds, shapes, highlight, dimension and links' : 'Change the markup type')}
+      label={markupFace === undefined ? 'Markup' : `Markup: ${markupFace.label}`}
+      menuLabel="Markup tools"
+      disabled={!documentOpen}
+    >
+      {(close) => MARKUP_MENU.map((m) => (
+        <Fragment key={m.id}>
+          {m.sep === true && <div className="menusep" />}
+          <button
+            className="menuitem"
+            role="menuitemradio"
+            aria-checked={tool === m.id}
+            title={toolTitle(m.id, m.title)}
+            onClick={() => { onTool(m.id); close() }}
+          >
+            <Glyph icon={m.icon} role="inline" filled={tool === m.id} />
+            <span className="grow">{m.label}</span>
+            {shortcutFor(m.id) !== null && <span className="menukey">{shortcutFor(m.id)}</span>}
+          </button>
         </Fragment>
       ))}
-      <span className="dockrule" aria-hidden="true" />
+    </MenuButton>
+  )
 
-      <div ref={scopeRef} className="dockscopewrap" style={{ position: 'relative' }}>
-        <button
+  const done = (title: string, after: () => void) => (
+    <button className="docktakeoff done" title={title} aria-label="Done" onClick={after}>
+      <Glyph icon={Check} role="inline" />
+      <span className="docklabel">Done</span>
+    </button>
+  )
+
+  const selecting = selection !== undefined && selection.count > 0 && (tool === 'pan' || tool === 'select')
+  const drawing = TAKEOFF_TOOLS.has(tool)
+  const marking = MARKUP_MENU_IDS.has(tool)
+  const settingScale = tool === 'calibrate' || tool === 'scale-region'
+
+  let middle: React.ReactNode
+  if (drawing) {
+    const total = active === null ? null : scopeTotal?.(active.id) ?? null
+    const kinds: string[] = active === null
+      ? (tool === 'area' || tool === 'cutout' ? ['area', 'cutout'] : [tool])
+      : countableKinds(active.scopeType)
+    const setup = SETUP.find((s) => s.id === tool)
+    middle = (
+      <>
+        <MenuButton
           className={active === null ? 'dockscope muted' : 'dockscope'}
-          aria-haspopup="listbox"
-          aria-expanded={scopeOpen}
-          title={active === null
-            ? (round === null ? 'Choose the estimate and scope markups land in' : `${round.name} — choose a scope`)
-            : `${round === null ? '' : `${round.name} › `}${active.label}`}
-          onClick={() => setScopeOpen((v) => !v)}
+          style={active === null ? undefined : { '--sc': active.color } as React.CSSProperties}
+          face={(
+            <>
+              <span className="scopedot" aria-hidden="true" />
+              <span className="dockscopename">{active?.label ?? 'Choose a scope'}</span>
+              {total !== null && <span className="dockscopeqty">{total}</span>}
+            </>
+          )}
+          title={active === null ? 'Choose the scope this lands in' : `${active.label} — ${scopeProductLabel(active)}. Switch scope or set it up`}
+          menuLabel="Scope"
+          menuClass="scopemenu"
+          role="listbox"
         >
-          {wantsScope
-            ? <Glyph icon={Plus} role="small" />
-            : (
-              <span
-                className="scopedot"
-                style={active === null ? undefined : { background: active.color }}
-                aria-hidden="true"
-              />
-            )}
-          {/*
-            One line. It carried a second line reading "Active" under the scope
-            name — inside a 32px control, on the only scope the pill can show.
-            The dot already says which scope; nothing needed to say that the
-            selected one was selected.
-          */}
-          <span className="dockscopename">{pillText}</span>
-          <Glyph icon={ChevronDown} role="small" style={{ transform: 'rotate(180deg)' }} />
-        </button>
-        {scopeOpen && (
-          <div
-            className="dockmenu left scopemenu"
-            role="listbox"
-            aria-label="Estimate and scope"
-            ref={scopeClamp.ref}
-            style={scopeClamp.style}
-          >
-            {/*
-              THE ROUND, then ITS SCOPES. Markups land in a scope OF a round, so
-              the popover answers both questions in that order: which bid am I
-              in, and which product am I drawing. The round is a header that
-              can be unfolded to switch; the scopes are the list; adding a
-              scope is the foot. Nothing here closes the menu except choosing
-              a scope, which is the one thing the menu is for.
-            */}
-            {!fileMode && <div className="scopemenuest">
-              <span className="menuhead">Estimate</span>
-              <button
-                className="scopemenuswitch"
-                aria-expanded={switchable ? roundsOpen : undefined}
-                disabled={!switchable}
-                title={switchable ? 'Switch round' : undefined}
-                onClick={() => { if (switchable) setRoundsOpen((v) => !v) }}
-              >
-                <Glyph icon={Round} role="row" />
-                <span className="scopemenuname">{round?.name ?? 'No estimate open'}</span>
-                {switchable && estimates.length > 1 && <Glyph icon={ChevronDown} role="small" />}
-              </button>
-            </div>}
-            {switchable && roundsOpen && estimates.map((e) => (
-              <button
-                key={e.id}
-                className="menuitem scopemenuround"
-                role="option"
-                aria-selected={e.id === openEstimateId}
-                onClick={() => { onEstimate(e.id); setRoundsOpen(false) }}
-              >
-                <span className="grow">{e.name}</span>
-                {e.id === openEstimateId && <span className="dockcheck"><Glyph icon={Check} role="small" filled /></span>}
-              </button>
-            ))}
-            {!fileMode && <div className="menusep" />}
-            <div className="menuhead">Scopes</div>
-            {scopes.length === 0 && (
-              <div className="menunote">
-                <span>
-                  {round === null
-                    ? 'No estimate is open. Start one in the Estimates panel; scopes live inside it.'
-                    : `No scopes in this ${fileMode ? 'file' : 'estimate'} yet. Add one and it becomes the target for what you draw.`}
-                </span>
-              </div>
-            )}
-            {scopes.map((sc) => {
-              const n = markupCountFor?.(sc.id)
-              return (
-                <button
-                  key={sc.id}
-                  className="menuitem scopemenurow"
-                  role="option"
-                  aria-selected={sc.id === activeScope}
-                  title={`${sc.label} — ${scopeProductLabel(sc)}${n === undefined ? '' : ` · ${n} markup${n === 1 ? '' : 's'}`}`}
-                  onClick={() => { onScope(sc.id); setScopeOpen(false) }}
-                >
-                  <span className="scopedot" style={{ background: sc.color }} aria-hidden="true" />
-                  <span className="scopemenutext">
-                    <span className="scopemenulabel">{sc.label}</span>
-                    <span className="scopemenusub">
-                      {scopeProductLabel(sc)}
-                      {n !== undefined && ` · ${n} markup${n === 1 ? '' : 's'}`}
-                    </span>
-                  </span>
-                  {/* The Filled glyph in the accent: the same rule the rail follows. */}
-                  {sc.id === activeScope && <span className="dockcheck"><Glyph icon={Check} role="small" filled /></span>}
-                </button>
+          {(close) => (
+            <>
+              {active?.scopeType === 'area' && (
+                <>
+                  {SETUP.map((s) => (
+                    <button
+                      key={s.id}
+                      className="menuitem"
+                      role="option"
+                      aria-selected={tool === s.id}
+                      title={s.title}
+                      onClick={() => { onTool(s.id); close() }}
+                    >
+                      <Glyph icon={s.icon} role="inline" filled={tool === s.id} />
+                      <span className="grow">{s.label}</span>
+                      {shortcutFor(s.id) !== null && <span className="menukey">{shortcutFor(s.id)}</span>}
+                    </button>
+                  ))}
+                  <div className="menusep" />
+                </>
+              )}
+              {scopeRows(close, pickScope, activeScope)}
+            </>
+          )}
+        </MenuButton>
+        {tracing && options !== undefined
+          ? options
+          : setup !== undefined
+            ? button(setup)
+            : kinds.length > 1
+              ? (
+                <div className="dockseg" role="group" aria-label="Takeoff tool">
+                  {TOOLS.filter((t) => kinds.includes(t.id)).map((t) => button(t))}
+                </div>
               )
-            })}
-            {round === null && onOpenEstimates !== undefined && (
-              <>
-                <div className="menusep" />
-                <button className="menuitem" onClick={() => { onOpenEstimates(); setScopeOpen(false) }}>
-                  <Glyph icon={Round} role="inline" /><span className="grow">Open the estimates panel</span>
-                </button>
-              </>
-            )}
-            {onAddScope !== undefined && round !== null && (
-              <>
-                <div className="menusep" />
-                <button className="menuitem" onClick={() => { onAddScope(); setScopeOpen(false) }}>
-                  <Glyph icon={Plus} role="inline" /><span className="grow">Add scope…</span>
-                </button>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/*
-        ONE SLOT, TWO STATES. At rest it is the accent Take off — the one
-        primary action on the sheet. In takeoff the same place holds an
-        outlined Done, after the tools. Nothing else on the surface is filled.
-      */}
-      {!takeoff && (
-        <button
+              : null}
+        {/* Mid-trace, Enter finishes; the segment control carries its own hint. */}
+        {tracing
+          ? options === undefined && <span className="dockhint">Enter to finish</span>
+          : done('Leave takeoff (Esc)', () => { onTakeoff(false); onTool('pan') })}
+      </>
+    )
+  } else if (marking) {
+    middle = (
+      <>
+        {markupMenu}
+        {options}
+        {done('Put the tool down (Esc)', () => onTool('pan'))}
+      </>
+    )
+  } else if (settingScale) {
+    middle = (
+      <>
+        <span className="dockhint">{tool === 'calibrate' ? 'Draw along a length you know' : 'Drag a box around the detail'}</span>
+        {done('Put the tool down (Esc)', () => onTool('pan'))}
+      </>
+    )
+  } else if (selecting) {
+    const sel = selection
+    middle = (
+      <>
+        <span className="dockcount">{sel.count} selected</span>
+        {options}
+        <MenuButton
+          face={<><Glyph icon={Move} role="inline" /><span className="docklabel">Move to</span></>}
+          label="Move to"
+          title="Move the selection into another scope"
+          menuLabel="Move to scope"
+          menuClass="scopemenu"
+          role="listbox"
+        >
+          {(close) => (
+            <>
+              {scopeRows(close, (id) => sel.onMove(id), null)}
+              <div className="menusep" />
+              <button className="menuitem" onClick={() => { sel.onMove(null); close() }}>
+                <span className="scopedot" aria-hidden="true" />
+                <span className="grow">No scope</span>
+              </button>
+            </>
+          )}
+        </MenuButton>
+        <button className="dockbtn" aria-label="Delete" title="Delete the selection (Del)" onClick={sel.onDelete}>
+          <Glyph icon={Trash2} role="inline" />
+          <span className="docklabel">Delete</span>
+        </button>
+      </>
+    )
+  } else {
+    middle = (
+      <>
+        {markupMenu}
+        <MenuButton
           className="docktakeoff"
-          disabled={active === null || !documentOpen}
-          title={takeoffTitle}
-          onClick={() => onTakeoff(true)}
+          face={<><Glyph icon={Crosshair} role="inline" /><span className="docklabel">Take off</span></>}
+          label="Take off"
+          title={offTitle('Take off: choose the scope to draw into')}
+          menuLabel="Take off into"
+          menuClass="scopemenu"
+          role="listbox"
+          disabled={!documentOpen}
         >
-          <Glyph icon={Crosshair} role="inline" />
-          <span className="docktakeofflabel">Take off</span>
-        </button>
-      )}
+          {(close) => (
+            <>
+              {/* A takeoff still in force with no tool in hand: carry on in it. */}
+              {takeoff && active !== null && (
+                <>
+                  <button className="menuitem" onClick={() => { onTakeoff(false); close() }}>
+                    <Glyph icon={Check} role="inline" /><span className="grow">Leave takeoff</span>
+                  </button>
+                  <div className="menusep" />
+                </>
+              )}
+              {scopeRows(close, pickScope, null)}
+            </>
+          )}
+        </MenuButton>
+      </>
+    )
+  }
 
-      {takeoff && <span className="dockrule" aria-hidden="true" />}
-      {/* Never shed: they are what the mode is for. */}
-      {takeoff && TOOLS.map((t) => toolButton(t, undefined, true))}
-
-      {takeoff && <span className="dockrule" data-collapse="setup" aria-hidden="true" />}
-      {takeoff && SETUP.map((t) => toolButton(t, 'setup', true))}
-
-      {takeoff && (
-        <button
-          className="docktakeoff done"
-          title="Leave takeoff"
-          aria-label="Done — leave takeoff"
-          onClick={() => { onTakeoff(false); onTool('pan') }}
-        >
-          <Glyph icon={Check} role="inline" />
-          <span className="docktakeofflabel">Done</span>
-        </button>
-      )}
-
-      {/*
-        The overflow, shown only when a tier has put something in it: from
-        Compact, the read tools not in hand and, in takeoff, Direction. Each
-        item names the tier it appears from.
-      */}
-      <div
-        ref={moreRef}
-        className="dockmorewrap"
-        data-from="compact"
-        style={{ position: 'relative' }}
-      >
-        <button
-          className="dockbtn dockicon dockmore"
-          aria-haspopup="menu"
-          aria-expanded={moreOpen}
-          aria-label="More"
-          title="More"
-          onClick={() => setMoreOpen((v) => !v)}
-        ><Glyph icon={Ellipsis} role="inline" /></button>
-        {moreOpen && (
-          <div className="dockmenu right" role="menu" ref={moreClamp.ref} style={moreClamp.style}>
-            {READ_TOOLS.map((t) => (
-              <button
-                key={t.id}
-                className="menuitem"
-                role="menuitemradio"
-                aria-checked={tool === t.id}
-                // Dimension folds out of the dock from Compact (unless in hand), the rest only at Minimum.
-                data-from={t.id === 'dimension' ? 'compact' : 'minimum'}
-                disabled={!documentOpen}
-                onClick={() => { onTool(t.id as Tool); setMoreOpen(false) }}
-              >
-                <Glyph icon={t.icon} role="inline" filled={tool === t.id} />
-                <span className="grow">{t.label}</span>
-              </button>
-            ))}
-            {takeoff && SETUP.map((t) => (
-              <button
-                key={t.id}
-                className="menuitem"
-                role="menuitemradio"
-                aria-checked={tool === t.id}
-                data-from="compact"
-                title={t.title}
-                onClick={() => { onTool(t.id); setMoreOpen(false) }}
-              >
-                <Glyph icon={t.icon} role="inline" filled={tool === t.id} />
-                <span className="grow">{t.label}</span>
-              </button>
-            ))}
-          </div>
-        )}
+  return (
+    <div className="dockpart dockwork" role="toolbar" aria-label="Tools">
+      <div className="dockseg" role="group" aria-label="View">
+        {VIEW_TOOLS.map((t) => button(t))}
       </div>
+      <span className="dockrule" aria-hidden="true" />
+      {middle}
     </div>
   )
 }
@@ -738,7 +626,6 @@ export function DocumentPill({
   const [scaleOpen, setScaleOpen] = useState(false)
   const [allScales, setAllScales] = useState(false)
   const [viewOpen, setViewOpen] = useState(false)
-  const [moreOpen, setMoreOpen] = useState(false)
   /*
    * PINNED: the control is open because a gesture is half-finished, and a
    * click elsewhere must not close it — closing would throw away the line or
@@ -750,7 +637,6 @@ export function DocumentPill({
   const open = pinned || scaleOpen
   const scaleRef = useDismiss(scaleOpen && !pinned, () => setScaleOpen(false))
   const viewRef = useDismiss(viewOpen, () => setViewOpen(false))
-  const moreRef = useDismiss(moreOpen, () => setMoreOpen(false))
   /*
    * The scale menu is anchored `right: 0` — right for a pill at the right of
    * the viewport, and two-thirds off screen once the dock wraps and this pill
@@ -759,14 +645,13 @@ export function DocumentPill({
    */
   const scaleClamp = useClampedPopover<HTMLDivElement>(open, [allScales, pinned])
   const viewClamp = useClampedPopover<HTMLDivElement>(viewOpen)
-  const moreClamp = useClampedPopover<HTMLDivElement>(moreOpen)
 
   const current = feetPerPoint === null ? null : matchPreset(feetPerPoint)
   const empty = pageCount === 0
   const regionCount = regions?.list.length ?? countOnly
 
   return (
-    <div className="dockgroup docksheet" role="group" aria-label="Sheet, zoom and scale">
+    <div className="dockpart docksheet" role="group" aria-label="Sheet, zoom and scale">
       {/*
         Which sheet, how big, at what scale — where you ARE, on one surface
         (board 1, 2026-09-18). The scale had a surface of its own for one
@@ -777,7 +662,6 @@ export function DocumentPill({
       */}
       <button
         className="dockbtn dockicon"
-        data-collapse="pagestep"
         title="Previous sheet"
         aria-label="Previous sheet"
         disabled={empty || page <= 0}
@@ -786,24 +670,15 @@ export function DocumentPill({
       <span className={empty ? 'dockvalue off' : 'dockvalue'}>{empty ? '— / —' : `${page + 1} / ${pageCount}`}</span>
       <button
         className="dockbtn dockicon"
-        data-collapse="pagestep"
         title="Next sheet"
         aria-label="Next sheet"
         disabled={empty || page >= pageCount - 1}
         onClick={() => onPage(page + 1)}
       ><Glyph icon={ChevronRight} role="inline" /></button>
 
-      <span className="dockrule" data-collapse="zoom" aria-hidden="true" />
+      <span className="dockrule zoomrule" aria-hidden="true" />
 
-      <button
-        className="dockbtn dockicon"
-        data-collapse="zoomstep"
-        title="Zoom out (Ctrl+-)"
-        aria-label="Zoom out"
-        disabled={empty}
-        onClick={() => onZoom(zoom / 1.25)}
-      ><Glyph icon={Minus} role="inline" /></button>
-      <div ref={viewRef} data-collapse="zoom" style={{ position: 'relative' }}>
+      <div ref={viewRef} className="dockmenuwrapzoom" style={{ position: 'relative' }}>
         <button
           className="dockvalue dockzoom"
           aria-haspopup="menu"
@@ -848,13 +723,13 @@ export function DocumentPill({
               </>
             )}
             {/* The steppers, once the Compact tier has taken them off the surface. */}
-            <div className="menusep" data-from="compact" />
-            <button className="menuitem" role="menuitem" data-from="compact" onClick={() => { onZoom(zoom * 1.25); setViewOpen(false) }}>
+            <div className="menusep" />
+            <button className="menuitem" role="menuitem" onClick={() => { onZoom(zoom * 1.25); setViewOpen(false) }}>
               <Glyph icon={Plus} role="inline" />
               <span className="grow">Zoom in</span>
               <span className="hint">Ctrl+=</span>
             </button>
-            <button className="menuitem" role="menuitem" data-from="compact" onClick={() => { onZoom(zoom / 1.25); setViewOpen(false) }}>
+            <button className="menuitem" role="menuitem" onClick={() => { onZoom(zoom / 1.25); setViewOpen(false) }}>
               <Glyph icon={Minus} role="inline" />
               <span className="grow">Zoom out</span>
               <span className="hint">Ctrl+-</span>
@@ -873,24 +748,7 @@ export function DocumentPill({
           </div>
         )}
       </div>
-      <button
-        className="dockbtn dockicon"
-        data-collapse="zoomstep"
-        title="Zoom in (Ctrl+=)"
-        aria-label="Zoom in"
-        disabled={empty}
-        onClick={() => onZoom(zoom * 1.25)}
-      ><Glyph icon={Plus} role="inline" /></button>
-      <button
-        className="dockbtn dockicon"
-        data-collapse="fit"
-        title="Fit sheet (Ctrl+0)"
-        aria-label="Fit sheet"
-        disabled={empty}
-        onClick={onFitPage}
-      ><Glyph icon={Maximize} role="inline" /></button>
-
-      <span className="dockrule" data-collapse="scale" aria-hidden="true" />
+      <span className="dockrule" aria-hidden="true" />
 
       {/*
         Scale is a control, not a readout. The Qt build had 26 named presets
@@ -904,8 +762,7 @@ export function DocumentPill({
       */}
       <div ref={scaleRef} className={pinned ? 'dockscalewrap pinned' : 'dockscalewrap'} style={{ position: 'relative' }}>
         <button
-          className={`dockscale${feetPerPoint === null ? ' unset' : ''}`}
-          data-collapse="scale"
+          className={`dockscale${feetPerPoint === null && !empty ? ' unset' : ''}`}
           aria-haspopup="dialog"
           aria-expanded={open}
           disabled={empty && !pinned}
@@ -918,13 +775,13 @@ export function DocumentPill({
         >
           <Glyph icon={Ruler} role="inline" />
           <span className="dockscalefull">
-            {empty ? 'Scale' : feetPerPoint === null ? 'Unset' : scaleLabel(feetPerPoint)}
+            {empty ? 'Scale' : feetPerPoint === null ? 'No scale' : scaleLabel(feetPerPoint)}
             {/* Counted, briefly: "+2" says the sheet holds scales this
                 button is not showing; the tooltip says what. */}
             {regionCount > 0 && <span className="dockscaleregions">{' '}+{regionCount}</span>}
           </span>
           <span className="dockscaleshort">
-            {empty ? 'Scale' : feetPerPoint === null ? 'Unset' : scaleLabel(feetPerPoint).split(' =')[0]}
+            {empty ? 'Scale' : feetPerPoint === null ? 'No scale' : scaleLabel(feetPerPoint).split(' =')[0]}
           </span>
           <Glyph icon={ChevronDown} role="small" style={{ transform: 'rotate(180deg)' }} />
         </button>
@@ -1064,52 +921,6 @@ export function DocumentPill({
         )}
       </div>
 
-      {/* The overflow: page arrows and Fit from the Compact tier; zoom, fit width and the scale from Minimum. */}
-      <div ref={moreRef} className="dockmorewrap" data-from="compact" style={{ position: 'relative' }}>
-        <button
-          className="dockbtn dockicon dockmore"
-          aria-haspopup="menu"
-          aria-expanded={moreOpen}
-          aria-label="More"
-          title="More"
-          onClick={() => setMoreOpen((v) => !v)}
-        ><Glyph icon={Ellipsis} role="inline" /></button>
-        {moreOpen && (
-          <div className="dockmenu right" role="menu" ref={moreClamp.ref} style={moreClamp.style}>
-            <button className="menuitem" role="menuitem" data-from="compact" disabled={empty || page <= 0} onClick={() => { onPage(page - 1); setMoreOpen(false) }}>
-              <Glyph icon={ChevronDown} role="inline" style={{ transform: 'rotate(90deg)' }} />
-              <span className="grow">Previous sheet</span>
-              <span className="hint">PgUp</span>
-            </button>
-            <button className="menuitem" role="menuitem" data-from="compact" disabled={empty || page >= pageCount - 1} onClick={() => { onPage(page + 1); setMoreOpen(false) }}>
-              <Glyph icon={ChevronRight} role="inline" />
-              <span className="grow">Next sheet</span>
-              <span className="hint">PgDn</span>
-            </button>
-            <button className="menuitem" role="menuitem" data-from="compact" disabled={empty} onClick={() => { onFitPage(); setMoreOpen(false) }}>
-              <Glyph icon={Maximize} role="inline" /><span className="grow">Fit sheet</span><span className="hint">Ctrl+0</span>
-            </button>
-            <div className="menusep" data-from="minimum" />
-            <button className="menuitem" role="menuitem" data-from="minimum" disabled={empty} onClick={() => { onZoom(zoom * 1.25); setMoreOpen(false) }}>
-              <Glyph icon={Plus} role="inline" /><span className="grow">Zoom in</span><span className="hint">Ctrl+=</span>
-            </button>
-            <button className="menuitem" role="menuitem" data-from="minimum" disabled={empty} onClick={() => { onZoom(zoom / 1.25); setMoreOpen(false) }}>
-              <Glyph icon={Minus} role="inline" /><span className="grow">Zoom out</span><span className="hint">Ctrl+-</span>
-            </button>
-            <button className="menuitem" role="menuitem" data-from="minimum" disabled={empty} onClick={() => { onFitWidth(); setMoreOpen(false) }}>
-              <Glyph icon={StretchHorizontal} role="inline" /><span className="grow">Fit width</span><span className="hint">Ctrl+1</span>
-            </button>
-            <div className="menusep" data-from="minimum" />
-            <button className="menuitem" role="menuitem" data-from="minimum" disabled={empty} onClick={() => { setMoreOpen(false); setScaleOpen(true) }}>
-              <Glyph icon={Ruler} role="inline" />
-              <span className="grow">Scale…</span>
-              <span className="hint">{feetPerPoint === null ? 'Unset' : scaleLabel(feetPerPoint).split(' =')[0]}</span>
-            </button>
-            {/* The zoom menu is folded away at this width, and these live in it. */}
-            {drawingColors !== undefined && <DrawingColorItems {...drawingColors} onDone={() => setMoreOpen(false)} />}
-          </div>
-        )}
-      </div>
     </div>
   )
 }
@@ -1136,29 +947,75 @@ function DrawingColorItems({ value, onPick, onDone }: { value: DrawingColors; on
 // ---------------------------------------------------------------- dock --
 
 /**
- * The row: TWO floating surfaces (board 1, 2026-09-18) — the work surface
- * and the sheet surface — 8px apart. The row itself is transparent and lets
- * pointer events through to the drawing between them.
+ * The bar: the tools, a divider, then the sheet. One surface; the groups
+ * inside it are layout, not islands.
  *
- * `pinned` is a half-finished gesture on the sheet surface — a reference
+ * `pinned` is a half-finished gesture in the scale control — a reference
  * line waiting for its length, a box waiting for its scale. While it holds,
- * the work surface dims and stops taking clicks: a tool picked mid-gesture
- * would draw into a sheet whose scale is about to change.
+ * the tools dim and stop taking clicks: a tool picked mid-gesture would draw
+ * into a sheet whose scale is about to change.
  */
-export function Dock({ left, right, above, pinned = false }: {
+export function Dock({ left, right, pinned = false }: {
   left: React.ReactNode
   right: React.ReactNode
-  /** A strip over the dock, centred on it: the note properties. */
-  above?: React.ReactNode
   pinned?: boolean
 }) {
+  const ref = useRef<HTMLDivElement>(null)
+  /*
+   * AS NARROW AS IT CAN BE, AND NEVER CLIPPED. The bar is the width of what
+   * it holds; when the drawing is narrower than that, it gives up the least
+   * needed words first, one step at a time, measured rather than guessed
+   * from a breakpoint (a scope name or a scale label changes the width more
+   * than any pane does). Decided before paint, so it never shows clipped.
+   */
+  const fit = useCallback(() => {
+    const el = ref.current
+    if (el === null) return
+    for (const step of FIT_STEPS) {
+      el.dataset['fit'] = step
+      if (!dockOverflows(el)) return
+    }
+  }, [])
+  useLayoutEffect(fit)
+  useEffect(() => {
+    const room = ref.current?.parentElement
+    if (room == null || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(fit)
+    ro.observe(room)
+    return () => ro.disconnect()
+  }, [fit])
   return (
-    <div className="dock" data-pinned={pinned || undefined}>
-      {above}
+    <div ref={ref} className="dock" data-pinned={pinned || undefined}>
       {left}
+      <span className="dockrule" aria-hidden="true" />
       {right}
     </div>
   )
+}
+
+/**
+ * What the bar gives up when the drawing is narrow, in order: 0 nothing; 1
+ * the Pan and Select words and the scale's long form; 2 every button's word
+ * and the hints; 3 the scope's total and the scale's short form; 4 the page
+ * arrows (PgUp, PgDn) and the swatches shrink; 5 the zoom (Ctrl+wheel); 6
+ * the sheet number. Tooltips name every control at every step.
+ */
+const FIT_STEPS = ['0', '1', '2', '3', '4', '5', '6'] as const
+
+/**
+ * Whether the bar holds more than it shows: any control of it, outside its
+ * menus, reaching past either end. Measured on the controls rather than
+ * scrollWidth, which does not count what spills out at the left.
+ */
+export function dockOverflows(dock: HTMLElement): boolean {
+  const d = dock.getBoundingClientRect()
+  for (const el of Array.from(dock.querySelectorAll<HTMLElement>('button, .dockhint, .dockcount'))) {
+    if (el.closest('.dockmenu') !== null) continue
+    const r = el.getBoundingClientRect()
+    if (r.width === 0) continue
+    if (r.left < d.left - 1 || r.right > d.right + 1) return true
+  }
+  return false
 }
 
 /** Re-exported so callers do not need a second import for the preset type. */

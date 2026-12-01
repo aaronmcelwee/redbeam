@@ -1,8 +1,8 @@
 /**
  * Line, Arc or Circle: how the next click joins a trace in Area, Cutout and
- * Linear (Kenneth, 2026-11-26, item 8). It floats just above the dock while
- * one of those tools is in hand, the way Fluent puts a tool's options on a
- * secondary command bar beside the tool rather than in a dialog.
+ * Linear (Kenneth, 2026-11-26, item 8). Mid-trace it takes the tool
+ * segment's place in the dock's one bar, the way Fluent puts a tool's
+ * options beside the tool rather than in a dialog.
  *
  * The keys are named in each button's tooltip: A mid-trace for an arc,
  * Shift+C for circles. The caption says what the next click does, because a
@@ -40,44 +40,48 @@ export function SegmentBar({ mode, caption, onMode }: {
   const btn = (m: SegmentMode, label: string, title: string, icon: React.ReactNode) => (
     <button
       type="button"
-      className="dockbtn segbtn"
+      className="dockbtn docktool segbtn"
       aria-pressed={mode === m}
+      aria-label={label}
       title={title}
       // Never takes focus from the drawing: the keys keep working mid-trace.
       onPointerDown={(e) => e.preventDefault()}
       onClick={() => onMode(m)}
     >
       {icon}
-      <span>{label}</span>
+      <span className="docklabel">{label}</span>
     </button>
   )
   return (
-    <div className="segbar dockgroup" role="toolbar" aria-label="Segment">
-      {btn('line', 'Line', 'Straight segments', <Glyph icon={Polyline} role="inline" />)}
-      {btn('arc', 'Arc', 'Arc: a point it passes through, then its end (A)', <ArcGlyph />)}
-      {btn('circle', 'Circle', 'Circle: the centre, then a point on the edge (Shift+C)', <Glyph icon={CircleSeg} role="inline" />)}
-      <span className="segcaption" aria-live="polite">{caption}</span>
-    </div>
+    <>
+      <div className="dockseg segbar" role="toolbar" aria-label="Segment">
+        {btn('line', 'Line', 'Straight segments', <Glyph icon={Polyline} role="inline" />)}
+        {btn('arc', 'Arc', 'Arc: a point it passes through, then its end (A)', <ArcGlyph />)}
+        {btn('circle', 'Circle', 'Circle: the centre, then a point on the edge (Shift+C)', <Glyph icon={CircleSeg} role="inline" />)}
+      </div>
+      <span className="dockhint segcaption" aria-live="polite">{caption}</span>
+    </>
   )
 }
 
 /**
- * The Link tool's bar, in the same place: what to do, and the way to have
+ * The Link tool's options, in the dock beside it: what to do, and the way to have
  * every callout in the set found instead of drawing them one by one.
  */
 export function LinkBar({ onFind }: { onFind: () => void }) {
   return (
-    <div className="segbar dockgroup" role="toolbar" aria-label="Link">
-      <span className="segcaption first">Drag a box over a callout, then pick its sheet</span>
+    <div className="segbar" role="toolbar" aria-label="Link">
+      <span className="dockhint segcaption">Drag a box over a callout, then pick its sheet</span>
       <button
         type="button"
-        className="dockbtn segbtn"
+        className="dockbtn docktool segbtn"
         title="Find every reference to another sheet in this set, and choose which to link"
+        aria-label="Link all detail callouts…"
         onPointerDown={(e) => e.preventDefault()}
         onClick={onFind}
       >
         <Glyph icon={LinkIcon} role="inline" />
-        <span>Link all detail callouts…</span>
+        <span className="docklabel">Link all detail callouts…</span>
       </button>
     </div>
   )

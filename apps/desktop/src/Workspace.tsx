@@ -259,6 +259,11 @@ const AUTO_SAVE_MS = 1500
 /** An undo this soon after the same action means the action surprised the person. */
 const UNDO_SOON_MS = 5000
 /** Local midnight, as the ISO time runs are stamped in: where "today's save" begins. */
+/** A scope's running total as the dock's chip shows it: whole units, grouped ("1,240"). */
+function formatDockQuantity(q: number): string {
+  return Math.round(q).toLocaleString('en-US')
+}
+
 function startOfToday(now = new Date()): string {
   const d = new Date(now)
   d.setHours(0, 0, 0, 0)
@@ -1527,9 +1532,22 @@ export default function Workspace({
    */
   const [zoomShown, setZoomShown] = useState(0.35)
   const zoomShownTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /*
+   * Where the trace in hand is, for the dock: whether one is under way (the
+   * bar swaps the tools for Line | Arc | Circle) and how far along, for the
+   * hint that says what the next click does. Read on each paint, as the zoom
+   * is, and set only when it changes, so a click renders once.
+   */
+  const [traceStep, setTraceStep] = useState('')
+  const traceStepRef = useRef('')
   const paint = useCallback(() => {
     const v = viewerRef.current
     if (!v) return
+    {
+      const d = draftRef.current
+      const step = d.points.length === 0 ? '' : `${d.points.length}|${d.pivot !== undefined}`
+      if (step !== traceStepRef.current) { traceStepRef.current = step; setTraceStep(step) }
+    }
     if (zoomShownTimer.current !== null) clearTimeout(zoomShownTimer.current)
     zoomShownTimer.current = setTimeout(() => { zoomShownTimer.current = null; setZoomShown(viewRef.current.zoom) }, 100)
     const t0 = performance.now()
@@ -14868,9 +14886,6 @@ export default function Workspace({
           />
         )}
 
-        {tool === 'link' && activeDocId !== null && review === null && (
-          <LinkBar onFind={() => void findCalloutLinks()} />
-        )}
         {pendingLink !== null && (
           <LinkPicker
             x={pendingLink.x}
@@ -14894,20 +14909,8 @@ export default function Workspace({
             onCancel={closeReview}
           />
         )}
-        {CURVE_TOOLS.has(tool) && activeDocId !== null && (
-          <SegmentBar
-            mode={segMode}
-            caption={segmentCaption(segMode, draftRef.current.points.length, draftRef.current.pivot !== undefined, tool)}
-            onMode={setSegmentMode}
-          />
-        )}
         <Dock
           pinned={pendingCal !== null || pendingRegion !== null}
-          above={isNoteTool(tool)
-            ? <NoteStrip content={noteStyles[tool]} target="tool" onChange={patchNotes} />
-            : selectedNotes.length > 0 && (tool === 'pan' || tool === 'select')
-              ? <NoteStrip content={selectedNotes[0]!.content} target="selection" count={selectedNotes.length} onChange={patchNotes} />
-              : undefined}
           left={
             <ToolPill
               tool={tool}
@@ -14937,8 +14940,41 @@ export default function Workspace({
               markupCountFor={(id) => markupCounts[id] ?? 0}
               onOpenEstimates={() => setWorkOpen(true)}
               documentOpen={activeDocId !== null}
-              onZoomBox={() => { if (zoomBoxArmedRef.current) disarmZoomBox(); else armZoomBox() }}
-              zoomBoxArmed={zoomBoxArmed}
+              onTakeoffIn={(id) => {
+                setActiveScope(id); setOpenScopeId(id); beginTakeoff(true); setTool(firstToolFor(id))
+              }}
+              scopeTotal={(id) => {
+                const row = quantities.find((q) => q.scope.id === id)?.rows[0]
+                return row === undefined ? null : `${formatDockQuantity(row.quantity)} ${row.unit}`
+              }}
+              selection={{
+                count: selectedIds.length,
+                onMove: (id) => { void reassignSelection(id) },
+                onDelete: () => { void removeMarkups(selectedRef.current) },
+              }}
+              tracing={traceStep !== '' && CURVE_TOOLS.has(tool)}
+              /*
+                The tool's own controls, in the bar beside it (option D): the
+                note properties for a markup tool or selected notes, Line |
+                Arc | Circle mid-trace, and Link all for the Link tool.
+              */
+              options={activeDocId === null
+                ? undefined
+                : isNoteTool(tool)
+                  ? <NoteStrip content={noteStyles[tool]} target="tool" onChange={patchNotes} />
+                  : selectedNotes.length > 0 && (tool === 'pan' || tool === 'select')
+                    ? <NoteStrip content={selectedNotes[0]!.content} target="selection" count={selectedNotes.length} onChange={patchNotes} />
+                    : CURVE_TOOLS.has(tool)
+                      ? (
+                        <SegmentBar
+                          mode={segMode}
+                          caption={segmentCaption(segMode, draftRef.current.points.length, draftRef.current.pivot !== undefined, tool)}
+                          onMode={setSegmentMode}
+                        />
+                      )
+                      : tool === 'link' && review === null
+                        ? <LinkBar onFind={() => void findCalloutLinks()} />
+                        : undefined}
             />
           }
           right={
