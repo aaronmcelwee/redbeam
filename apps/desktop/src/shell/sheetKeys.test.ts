@@ -72,10 +72,10 @@ describe('sheet stepping keys (#30)', () => {
 })
 
 describe('Pan and Select at every width (#31)', () => {
-  it('only Dimension sits in the collapsing read tier', () => {
+  it('are a segmented control that never folds', () => {
     const dock = read('./Dock.tsx')
-    expect(dock).toContain("toolButton(t, t.id === 'dimension' ? 'read' : undefined)")
-    expect(dock).not.toContain("READ_TOOLS.map((t) => toolButton(t, 'read'))")
+    expect(dock).toContain('<div className="dockseg" role="group" aria-label="View">')
+    expect(dock).not.toContain('data-collapse')
   })
 })
 
@@ -102,32 +102,34 @@ describe('every tool names its key (#68)', () => {
   it('the dock writes every tool tooltip through toolTitle', () => {
     const dock = read('./Dock.tsx')
     expect(dock).toContain('toolTitle(t.id, t.title ?? t.label)')
+    expect(dock).toContain('toolTitle(m.id, m.title)')
     // No key typed by hand into a title, where it could drift from the table.
     expect(dock).not.toMatch(/title: '[^']*\([A-Z]\)'/)
   })
 })
 
-describe('a Zoom-to-box button beside Pan and Select (#70)', () => {
-  it('sits after Select in the read tools', () => {
+describe('zoom to a box (#70)', () => {
+  it('is Z and an item in the zoom menu', () => {
     const dock = read('./Dock.tsx')
-    expect(dock).toContain("t.id === 'select' && onZoomBox !== undefined")
-    expect(read('../Workspace.tsx')).toContain('zoomBoxArmed={zoomBoxArmed}')
+    expect(dock).toContain('Zoom to a box')
+    expect(read('../Workspace.tsx')).toContain('onZoomBox={armZoomBox}')
   })
 })
 
-describe('tool labels wherever they fit (#71)', () => {
-  it('steps from labels beside icons, to captions, to two rows, to icons', async () => {
-    const { nextLabelTier } = await import('./Dock.js')
-    expect(nextLabelTier('all')).toBe('stacked')
-    expect(nextLabelTier('stacked')).toBe('wrapped')
-    expect(nextLabelTier('wrapped')).toBe('none')
-    expect(nextLabelTier('none')).toBe('none')
+describe('one bar, one height (option D)', () => {
+  it('shows labels beside every icon, and drops them only on a narrow drawing', () => {
+    const css = read('./shell.css')
+    expect(css).toContain('.dock .docklabel { display: inline; }')
+    expect(css).toContain('[data-fit="2"], [data-fit="3"]')
+    expect(read('./Dock.tsx')).toContain('if (!dockOverflows(el)) return')
   })
 
-  it('is measured, not a 1440px breakpoint', () => {
-    const css = read('./shell.css')
-    expect(css).not.toMatch(/@container viewport \(min-width: 1440px\) \{\s*\.dock \.docklabel/)
-    expect(css).toContain('.dock .dockwork[data-labels="all"] .docklabel')
-    expect(read('./Dock.tsx')).toContain('data-labels={labels}')
+  it('puts the note properties and Line | Arc | Circle in the bar, not over it', () => {
+    const ws = read('../Workspace.tsx')
+    expect(ws).not.toContain('above={')
+    const dock = ws.slice(ws.indexOf('<Dock\n'), ws.indexOf('<DocumentPill'))
+    expect(dock).toContain('<NoteStrip')
+    expect(dock).toContain('<SegmentBar')
+    expect(dock).toContain('<LinkBar')
   })
 })

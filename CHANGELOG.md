@@ -4,6 +4,17 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.149 — 2026-12-01
+
+### One toolbar, showing only what you need
+
+- **One bar, one height.** The toolbar under the drawing is now a single bar, as narrow as what it holds. Pan and Select are always first; the sheet, zoom and scale are always last. The separate strips for markup properties and for Line, Arc and Circle are gone: those controls now sit in the bar itself.
+- **Take off asks which scope.** At rest the bar shows Markup and Take off. Take off lists your scopes; pick one and the right tool is in hand. While you draw, the bar shows the scope with its running total, only the tools that scope counts (Area and Cutout for an area scope, nothing extra for a length or count scope), and Done.
+- **Scope setup and switching in one place.** Click the scope in the bar to switch scopes, or for an area scope to set its direction or where its pattern starts.
+- **Highlight, Dimension and Link are in the Markup menu**, with Text, clouds, shapes and the pen. A markup tool shows its colour, line width and text size in the bar, with Done.
+- **Selected markups.** With markups selected, the bar shows how many, Move to (another scope) and Delete.
+- **Zoom.** Zoom in, zoom out, Fit and Zoom to a box are in the zoom menu (Z still zooms to a box). A sheet with no scale says "No scale" in amber.
+
 ## 0.3.148 — 2026-11-30
 
 ### Bring a Bluebeam takeoff into scopes in one step

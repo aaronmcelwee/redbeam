@@ -3981,3 +3981,185 @@ html[data-backdrop="tabbed"] .dockgroup {
 .pv-default, .pv-help { font-size: var(--rb-caption); color: var(--rb-ink-3); }
 .pv-vars .pt-pill { margin: 2px 0 0; display: inline-block; }
 @media (max-width: 760px) { .pv-body { grid-template-columns: 1fr; overflow-y: auto; overflow-x: hidden; overscroll-behavior: none; } .pv-left { border-right: 0; } .pv-svg { min-height: 260px; } }
+
+/* ============================================== the one bar (option D) == */
+/*
+ * The dock is ONE surface (Aaron, 2026-12-01): one height, as narrow as what
+ * it holds, centred over the drawing. Pan | Select first, the sheet last,
+ * the moment's controls between (Dock.tsx). Every control is 32px tall with
+ * its label beside the icon; either/or choices are segmented controls.
+ *
+ * At the end of the file on purpose: it supersedes the two-pill rules and
+ * their width tiers above, which match nothing the dock renders any more
+ * (.dockgroup, data-collapse, data-labels), and the last rule wins a tie.
+ */
+.dock {
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  transform: none;
+  bottom: var(--ads-sp-4);
+  width: max-content;
+  max-width: calc(100% - var(--ads-sp-8));
+  height: var(--rb-dock-h);
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--ads-sp-1);
+  padding: var(--rb-dock-pad);
+  border: 1px solid var(--ads-line-2);
+  border-radius: var(--rb-dock-r);
+  background-color: var(--rb-acrylic);
+  background-image: var(--rb-noise);
+  backdrop-filter: var(--rb-acrylic-blur);
+  box-shadow: var(--rb-shadow-flyout);
+  pointer-events: auto;
+  font-size: var(--rb-text-body);
+  white-space: nowrap;
+  color: var(--rb-ink);
+}
+html[data-backdrop="tabbed"] .dock { background-color: var(--rb-dock-glass); backdrop-filter: none; }
+.dock > .dockrule { margin-inline: var(--ads-sp-1); }
+.dockpart { display: flex; align-items: center; gap: var(--ads-sp-1); min-width: 0; }
+/* The tools never shrink under what they hold (they would slide under the sheet); only the scope chip gives. */
+.dock .dockwork { flex: 0 1 auto; min-width: min-content; }
+.dock .docksheet { flex: none; }
+.dock .dockmenuwrap { position: relative; display: inline-flex; min-width: 0; }
+
+/* One button anatomy: 16px glyph, 6px, a 14px label, 10px either side. */
+.dock .dockbtn,
+.dock .docktakeoff,
+.dock .dockscope,
+.dock .dockscale,
+.dock .dockvalue {
+  width: auto;
+  height: var(--rb-dock-btn);
+  gap: 6px;
+  padding-inline: 10px;
+  border-radius: var(--rb-dock-btn-r);
+  font-size: var(--rb-text-body);
+  flex: none;
+}
+.dock .dockbtn { color: var(--rb-ink); justify-content: center; }
+.dock .dockbtn > svg { flex: none; }
+.dock .dockicon { width: var(--rb-dock-btn); padding-inline: 0; }
+.dock .docklabel { display: inline; }
+.dock .dockbtn > svg[style*="rotate(180deg)"],
+.dock .dockscope > svg:last-child,
+.dock .docktakeoff > svg:last-child:not(:first-child) { color: var(--rb-ink-3); }
+
+/* Segmented: Pan | Select, Area | Cutout, Line | Arc | Circle. */
+.dockseg {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: var(--rb-dock-btn);
+  box-sizing: border-box;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--rb-dock-btn-r);
+  background: var(--rb-hover);
+}
+.dock .dockseg .dockbtn { height: 28px; border-radius: 3px; color: var(--rb-ink-2); }
+.dock .dockseg .dockbtn:hover { background: var(--rb-selected); color: var(--rb-ink); }
+.dock .dockseg .dockbtn[aria-pressed="true"] {
+  background: #fff;
+  color: var(--rb-ink);
+  box-shadow: 0 0 0 1px var(--ads-line-2), 0 1px 2px rgba(0, 0, 0, .06);
+}
+html[data-theme="dark"] .dock .dockseg .dockbtn[aria-pressed="true"] { background: rgba(255, 255, 255, .1); }
+.dock .dockseg .dockbtn[aria-pressed="true"] > svg { color: var(--rb-accent); }
+
+/* Take off: the one filled control. Done: outlined, in the same place. */
+.dock .docktakeoff:not(.done) { background: var(--rb-accent); color: var(--rb-on-accent, #fff); font-weight: 400; }
+.dock .docktakeoff:not(.done) > svg { color: var(--rb-on-accent, #fff); }
+.dock .docktakeoff:not(.done):hover:not(:disabled) { filter: brightness(1.08); }
+.dock .docktakeoff:not(.done):disabled { background: var(--rb-hover); color: var(--rb-ink-3); }
+.dock .docktakeoff.done { font-weight: 400; }
+
+/* The scope chip: its colour, its name, its running total. */
+.dock .dockscope {
+  min-width: 0;
+  max-width: 320px;
+  background: color-mix(in srgb, var(--sc, var(--rb-ink-4)) 12%, transparent);
+  color: var(--rb-ink);
+}
+.dock .dockscope:hover { background: color-mix(in srgb, var(--sc, var(--rb-ink-4)) 20%, transparent); }
+.dock .dockscope .scopedot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--sc, var(--rb-ink-4)); }
+.dock .dockscope .dockscopename { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.dock .dockscope.muted .dockscopename { font-weight: 400; color: var(--rb-ink-2); }
+.dock .dockscopeqty { flex: none; color: var(--rb-ink-2); font-variant-numeric: tabular-nums; }
+
+/* Words in the bar: a selection's count, a hint for the next click. */
+.dock .dockhint, .dock .dockcount { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-inline: 6px; }
+.dock .dockhint { color: var(--rb-ink-2); font-size: 12px; }
+.dock .dockcount { color: var(--rb-ink); font-variant-numeric: tabular-nums; }
+
+/* The tool's options sit in the bar, not over it. */
+.dock .notestrip, .dock .segbar {
+  position: static;
+  transform: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ads-sp-1);
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.dock .segbar.dockseg { padding: 2px; gap: 2px; background: var(--rb-hover); }
+.dock .segcaption { border: 0; margin: 0; }
+.dock .notestripbtn { padding-inline: 8px; }
+
+/* The sheet: page arrows around the number, the zoom, the scale. */
+.dock .dockvalue { padding-inline: 6px; font-variant-numeric: tabular-nums; color: var(--rb-ink); }
+.dock .dockzoom { padding-inline: 8px; }
+.dock .dockscale { color: var(--rb-ink); border: 0; background: transparent; }
+.dock .dockscale:hover:not(:disabled) { background: var(--rb-hover); }
+.dock .dockscale.unset { color: var(--rb-warn); }
+.dock .dockscale.unset > svg { color: var(--rb-warn); }
+.dock .dockscalefull { display: inline; }
+.dock .dockscaleshort { display: none; }
+.dock .dockscalewrap { flex: none; position: relative; }
+
+/* A half-finished scale gesture holds the tools. */
+.dock[data-pinned="true"] .dockwork { opacity: .5; pointer-events: none; }
+
+/*
+ * A narrow drawing: Dock.tsx measures the bar and steps data-fit up until it
+ * fits — Pan and Select lose their words and the scale shortens, then every
+ * button's word and the hints go, then the scope's total. The bar never
+ * wraps and never grows a second row; tooltips name every control.
+ */
+.dock:not([data-fit="0"]) .dockseg[aria-label="View"] .docklabel { display: none; }
+.dock:not([data-fit="0"]) .dockseg[aria-label="View"] .dockbtn { width: 32px; padding-inline: 0; }
+.dock:not([data-fit="0"]) .dockscalefull { display: none; }
+.dock:not([data-fit="0"]) .dockscaleshort { display: inline; }
+.dock:is([data-fit="2"], [data-fit="3"], [data-fit="4"], [data-fit="5"], [data-fit="6"], [data-fit="7"], [data-fit="8"]) :is(.docklabel, .dockhint) { display: none; }
+.dock:is([data-fit="2"], [data-fit="3"], [data-fit="4"], [data-fit="5"], [data-fit="6"], [data-fit="7"], [data-fit="8"]) :is(.dockbtn, .docktakeoff) { padding-inline: 8px; }
+/* A markup's properties keep their pictures (the line end, the icons) and lose their words. */
+.dock:is([data-fit="2"], [data-fit="3"], [data-fit="4"], [data-fit="5"], [data-fit="6"], [data-fit="7"], [data-fit="8"]) .notestripvalue { font-size: 0; }
+.dock:is([data-fit="3"], [data-fit="4"], [data-fit="5"], [data-fit="6"], [data-fit="7"], [data-fit="8"]) :is(.dockscopeqty, .dockscaleshort) { display: none; }
+/* Then the page arrows (PgUp and PgDn, and the sheet list), then the zoom (Ctrl+wheel). */
+.dock:is([data-fit="4"], [data-fit="5"], [data-fit="6"], [data-fit="7"], [data-fit="8"]) .docksheet > .dockicon { display: none; }
+.dock:is([data-fit="5"], [data-fit="6"], [data-fit="7"], [data-fit="8"]) .docksheet > :is(.dockmenuwrapzoom, .zoomrule) { display: none; }
+/* Smaller colour swatches, then (last of all) the sheet number: the sheet list and the tab say it. */
+.dock:is([data-fit="4"], [data-fit="5"], [data-fit="6"], [data-fit="7"], [data-fit="8"]) .noteswatches { gap: 2px; }
+.dock:is([data-fit="4"], [data-fit="5"], [data-fit="6"], [data-fit="7"], [data-fit="8"]) .noteswatch { width: 16px; height: 16px; }
+.dock:is([data-fit="6"], [data-fit="7"], [data-fit="8"]) .docksheet > .dockvalue { display: none; }
+.dock:is([data-fit="7"], [data-fit="8"]) :is(.dockbtn, .dockscope, .docktakeoff, .dockvalue, .dockscale) > svg[style*="rotate(180deg)"] { display: none; }
+.dock[data-fit="8"] .noteswatch[aria-checked="false"], .dock[data-fit="8"] .dockrule { display: none; }
+/* The scope chip is what gives: the dot keeps its identity, the menu its full name. */
+.dock .dockmenuwrap:has(> .dockscope) { flex: 0 1 auto; min-width: 48px; }
+.dock .dockscope { flex: 0 1 auto; width: 100%; }
+@container viewport (max-width: 639px) {
+  .dock { max-width: calc(100% - var(--ads-sp-4)); }
+}
+/* The Markup button names the markup in hand, its glyph in the accent like any tool in hand. */
+.dock .dockmarkupbtn.current { background: var(--rb-selected); }
+.dock .dockmarkupbtn.current > svg:first-child { color: var(--rb-accent); }

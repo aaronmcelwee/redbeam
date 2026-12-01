@@ -1,6 +1,6 @@
 /**
  * The note properties: colour, line width, fill, line ends and font size,
- * on a small strip over the dock.
+ * in the dock's one bar, beside the markup tool or the selection.
  *
  * It shows while a note tool is in hand (it sets what the tool draws next)
  * and while notes are selected (it changes them). Only what the shape has is
@@ -95,7 +95,7 @@ export function NoteStrip({ content: c, target, count = 0, onChange }: NoteStrip
   const filled = c.fill !== null && c.fillOpacity > 0
   return (
     <div
-      className="dockgroup notestrip"
+      className="notestrip"
       role="toolbar"
       aria-label={target === 'tool' ? 'Markup properties' : `Properties of ${count} selected markup${count === 1 ? '' : 's'}`}
     >

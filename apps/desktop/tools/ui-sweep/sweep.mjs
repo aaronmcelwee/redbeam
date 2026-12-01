@@ -91,14 +91,15 @@ async function inspect(page) {
         found.push(`off-window: ${name(pop)} at ${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)} in ${innerWidth}x${innerHeight}`)
       }
     }
-    // The dock's groups sit side by side or wrap; never one under the other.
-    const groups = [...document.querySelectorAll('.dock > .dockgroup')].filter(shown).map((g) => g.getBoundingClientRect())
-    for (let i = 0; i < groups.length; i++) {
-      for (let j = i + 1; j < groups.length; j++) {
-        const a = groups[i]; const b = groups[j]
-        if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) {
-          found.push('the dock\'s groups overlap')
-        }
+    // The dock is one bar, one row: nothing in it spills past its ends or onto a second line.
+    const dock = [...document.querySelectorAll('.dock')].find(shown)
+    if (dock !== undefined) {
+      const d = dock.getBoundingClientRect()
+      if (d.height > 41) found.push(`the dock is ${Math.round(d.height)} px tall; it is one 40 px row`)
+      for (const el of dock.querySelectorAll('button, .dockhint, .dockcount')) {
+        if (!shown(el) || el.closest('.dockmenu') !== null) continue
+        const r = el.getBoundingClientRect()
+        if (r.left < d.left - 1 || r.right > d.right + 1) found.push(`the dock clips ${name(el)} (${Math.round(r.left)}-${Math.round(r.right)} in ${Math.round(d.left)}-${Math.round(d.right)})`)
       }
     }
     if (document.documentElement.scrollWidth > innerWidth + 1) {
@@ -565,7 +566,10 @@ const STEPS = [
     await page.waitForTimeout(800)
   }],
   ['takeoff', async (page) => {
-    await page.getByRole('button', { name: /^Take off/ }).first().click()
+    // The dock's Take off opens the scopes; picking one arms the tool it is measured with.
+    await page.locator('.dock .docktakeoff').filter({ visible: true }).first().click()
+    await page.waitForTimeout(250)
+    await page.getByRole('option', { name: /C-MT-01/ }).first().click()
     await page.waitForTimeout(300)
     const box = await page.locator('.viewport').boundingBox()
     const x = box.x + box.width / 2
@@ -629,7 +633,8 @@ const STEPS = [
    */
   ['count-in-area', async (page) => {
     await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: /^Count/ }).first().click()
+    // The dock offers an area scope only Area and Cutout; C still arms Count, and the scope says it will not count.
+    await page.keyboard.press('c')
     await page.waitForTimeout(400)
     const offer = page.getByRole('button', { name: 'New count scope' })
     return (await offer.count()) === 0 ? ['count in an area scope: no "New count scope" offered'] : []
@@ -1091,7 +1096,7 @@ const STEPS = [
     return problems
   }],
   /*
-   * The segment bar over the dock while tracing (Line, Arc, Circle), the Link
+   * Line | Arc | Circle in the dock's bar while tracing, the Link
    * tool's picker and the detail-callout review (Kenneth, 2026-11-26, items 8
    * and 12). Each must open, read cleanly in both themes, and close on Escape
    * or Cancel.
@@ -1104,8 +1109,6 @@ const STEPS = [
     const scope = await act('create_scope', { label: 'Sweep arcs', scopeType: 'area' })
     if (scope.scopeId !== undefined) await act('set_active_scope', { scopeId: scope.scopeId })
     await page.waitForTimeout(300)
-    if (await page.getByRole('button', { name: /^Take off/ }).count() > 0) await page.getByRole('button', { name: /^Take off/ }).first().click()
-    await page.waitForTimeout(200)
     await page.keyboard.press('a')
     await page.waitForTimeout(200)
     const box = await page.locator('.viewport').boundingBox()
@@ -1124,7 +1127,10 @@ const STEPS = [
   ['link-tool', async (page) => {
     const problems = []
     await page.keyboard.press('Escape')
-    await page.locator('.dockbtn', { hasText: 'Link' }).first().click()
+    // Link is in the dock's Markup menu (option D).
+    await page.getByRole('button', { name: 'Markup', exact: true }).click()
+    await page.waitForTimeout(150)
+    await page.getByRole('menuitemradio', { name: /^Link/ }).click()
     await page.waitForTimeout(200)
     if (await page.getByRole('toolbar', { name: 'Link' }).count() !== 1) problems.push('link-tool: no hint bar with the Link tool in hand')
     const box = await page.locator('.viewport').boundingBox()
@@ -1519,8 +1525,10 @@ const STEPS = [
      * session's and not nothing.
      */
     const kinds = async () => { const l = await agentAct(page, AGENTS[2], 'list_markups', { file: FILE }); return (Array.isArray(l.markups) ? l.markups : []).map((m) => m.kind).sort().join(',') }
-    // Dimension folds into the dock's More when the dock is narrow.
-    await shown(page).locator('.dockmore').first().click({ timeout: 3000 }).catch(() => {})
+    // Dimension is in the dock's Markup menu (option D), shown whenever no other tool is in hand.
+    await page.keyboard.press('Escape')
+    await shown(page).locator('.dock .dockseg button[aria-pressed]').first().click({ timeout: 3000 }).catch(() => {})
+    await shown(page).locator('.dockmarkupbtn').first().click({ timeout: 3000 }).catch(() => {})
     await shown(page).locator('.dockmenu [role="menuitemradio"]', { hasText: 'Dimension' }).first().click({ timeout: 3000 }).catch((e) => problems.push('agent-together: no Dimension tool to draw with ' + String(e).slice(0, 300)))
     const box = await shown(page).locator('.viewport').boundingBox()
     await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.7)
@@ -1770,13 +1778,15 @@ const STEPS = [
     const click = async (a) => { const p = await at(...a); await page.mouse.click(p.x, p.y); await page.waitForTimeout(150) }
     const notes = () => page.evaluate(() => (window.__redbeam.markups ?? []).filter((m) => m.kind === 'note')
       .map((m) => ({ id: m.id, shape: m.content?.shape, text: m.content?.text, color: m.content?.color, ring: m.rings[0] })))
+    // Every markup tool is in the dock's Markup menu; with one in hand the button names it.
     const markupTool = async (name) => {
-      await page.getByRole('button', { name: 'More markup tools' }).click()
-      await page.getByRole('menuitemradio', { name, exact: true }).click()
+      await page.locator('.dock .dockmarkupbtn').filter({ visible: true }).first().click()
+      // By the row's own words: its accessible name also carries the key.
+      await page.locator('.dockmenu [role="menuitemradio"]').filter({ has: page.locator('.grow', { hasText: new RegExp(`^${name}$`) }) }).first().click()
       await page.waitForTimeout(200)
     }
 
-    await page.getByRole('button', { name: 'Text', exact: true }).click()
+    await markupTool('Text')
     await drag([0.06, 0.08], [0.3, 0.14])
     const editor = page.locator('textarea.notetextedit')
     if (await editor.count() !== 1) problems.push('notes: no text box opened for typing')

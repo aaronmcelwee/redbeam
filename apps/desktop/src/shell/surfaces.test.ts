@@ -237,21 +237,29 @@ describe('the dock', () => {
   })()
 
   /**
-   * Pan is not a takeoff tool; it produces no markup and no quantity. It
-   * leads the work surface as a read tool (board 1, 2026-09-18). Pan and
-   * Select stay at every width (#31); only Dimension folds when not in hand.
+   * Pan is not a takeoff tool; it produces no markup and no quantity. Pan
+   * and Select lead the bar in every state (Aaron, 2026-12-01).
    */
-  it('keeps Pan out of the takeoff tools, among the read tools', () => {
+  it('keeps Pan and Select first, out of the takeoff tools', () => {
     expect(tools).not.toContain("'pan'")
-    expect(src).toContain('READ_TOOLS.map((t) => (')
-    expect(src).toContain("toolButton(t, t.id === 'dimension' ? 'read' : undefined)")
+    const pill = src.slice(src.indexOf('export function ToolPill('), src.indexOf('export function DocumentPill('))
+    const ret = pill.slice(pill.lastIndexOf('  return ('))
+    expect(ret.indexOf('VIEW_TOOLS.map')).toBeGreaterThan(0)
+    expect(ret.indexOf('VIEW_TOOLS.map')).toBeLessThan(ret.indexOf('{middle}'))
   })
 
-  /** A dimension is read off the sheet, not taken off into a quantity. */
-  it('puts Dimension beside Pan, not among the scope tools', () => {
-    const read = src.slice(src.indexOf('const READ_TOOLS'), src.indexOf('const COMMON_SCALES'))
-    expect(read).toContain("id: 'dimension'")
+  /** A dimension, a highlight and a link are read off the sheet, not taken off: they are in the Markup menu. */
+  it('puts Dimension, Highlight and Link in the Markup menu, not among the scope tools', () => {
+    const menu = src.slice(src.indexOf('const MARKUP_MENU'), src.indexOf('const MARKUP_MENU_IDS'))
+    for (const id of ["id: 'dimension'", "id: 'shape'", "id: 'link'", "id: 'text'"]) expect(menu).toContain(id)
     expect(tools).not.toContain("'dimension'")
+    expect(tools).not.toContain("'shape'")
+  })
+
+  /** Only the tools the active scope counts are offered (countableKinds). */
+  it('offers only the tools the scope counts', () => {
+    const pill = src.slice(src.indexOf('export function ToolPill('), src.indexOf('export function DocumentPill('))
+    expect(pill).toContain('countableKinds(active.scopeType)')
   })
 
   it('switches the estimate from the takeoff pill', () => {
@@ -261,36 +269,25 @@ describe('the dock', () => {
   })
 
   /**
-   * The approved toolbar (2026-09-11 mockup): sheet nav, then minus, the
-   * percentage, plus and fit, as buttons. The stepper was folded into the
-   * zoom menu once for density; it is back because the group is its own
-   * surface now and the buttons are what the mockup shows. They still give
-   * way first when the drawing narrows.
+   * One bar (option D, 2026-12-01): the sheet end is prev, the sheet number,
+   * next, the zoom and the scale. The zoom steppers and Fit live in the zoom
+   * menu, and nothing is shed into a "…".
    */
-  it('shows the zoom stepper and fit on the sheet group, collapsing first', () => {
+  it('keeps the sheet end to page, zoom and scale', () => {
     const body = src.slice(src.indexOf('export function DocumentPill('))
-    expect(body).toContain('data-collapse="zoomstep"')
-    expect(body).toContain('data-collapse="fit"')
-    expect(body).toContain('aria-label="Zoom in"')
-    expect(body).toContain('aria-label="Fit sheet"')
+    expect(body).toContain('aria-label="Previous sheet"')
+    expect(body).toContain('aria-label="Next sheet"')
+    expect(body).toContain('className="dockvalue dockzoom"')
+    expect(body).not.toContain('dockmore')
+    expect(body).not.toContain('data-collapse')
   })
 
-  /**
-   * Nothing that is not a tool. Layout preview, Specifications and Quantities
-   * are commands and sidebar pages (Aaron, 2026-09-11). The overflow is back
-   * (board 2, approved 2026-09-18) — but it holds only what a narrower
-   * drawing shed, never a panel opener: every item names the tier it appears
-   * from, and nothing in it exists at the widest width.
-   */
-  it('carries no panel openers, and an overflow that holds only shed commands', () => {
+  /** Nothing that is not a tool: commands and panel openers belong to the prompt and the sidebar. */
+  it('carries no panel openers', () => {
     const pill = src.slice(src.indexOf('export function ToolPill('), src.indexOf('export function DocumentPill('))
-    for (const gone of ['onSpecifications', 'onQuantities', 'onToggleLayout', 'More tools']) {
+    for (const gone of ['onSpecifications', 'onQuantities', 'onToggleLayout', 'More tools', 'dockmore']) {
       expect(pill, gone).not.toContain(gone)
     }
-    const menu = pill.slice(pill.indexOf('className="dockmenu right" role="menu"'))
-    const items = menu.match(/<button[\s\S]*?>/g) ?? []
-    expect(items.length).toBeGreaterThan(0)
-    for (const item of items) expect(item, item).toMatch(/data-from=(?:"(compact|minimum)"|\{[^}]*'compact'[^}]*'minimum'[^}]*\})/)
   })
 
   /** One slot, two states: the accent Take off at rest, an outlined Done in takeoff. */
