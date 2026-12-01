@@ -998,9 +998,11 @@ export function Dock({ left, right, pinned = false }: {
  * the Pan and Select words and the scale's long form; 2 every button's word
  * and the hints; 3 the scope's total and the scale's short form; 4 the page
  * arrows (PgUp, PgDn) and the swatches shrink; 5 the zoom (Ctrl+wheel); 6
- * the sheet number. Tooltips name every control at every step.
+ * the sheet number; 7 the menu chevrons (the buttons still open their
+ * menus); 8 the colours other than the one in use, and the dividers.
+ * Tooltips name every control at every step.
  */
-const FIT_STEPS = ['0', '1', '2', '3', '4', '5', '6'] as const
+const FIT_STEPS = ['0', '1', '2', '3', '4', '5', '6', '7', '8'] as const
 
 /**
  * Whether the bar holds more than it shows: any control of it, outside its
