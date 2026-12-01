@@ -1013,7 +1013,8 @@ export function dockOverflows(dock: HTMLElement): boolean {
     if (el.closest('.dockmenu') !== null) continue
     const r = el.getBoundingClientRect()
     if (r.width === 0) continue
-    if (r.left < d.left - 1 || r.right > d.right + 1) return true
+    // Inside the bar's 4px padding, with a pixel to spare: fonts differ by a pixel between machines.
+    if (r.left < d.left + 3 || r.right > d.right - 3) return true
   }
   return false
 }
