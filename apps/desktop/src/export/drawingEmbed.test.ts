@@ -7,7 +7,7 @@ import { ingestDocuments, migrate, SqlJsDriver, type Migration } from '@redbeam/
 import type { Markup } from '@redbeam/domain'
 import { cutoutsOf } from '../cutouts.js'
 import {
-  copyName, copyTarget, embedCopy, embedDrawing, embedMarkupsFor, embedStatus, ensureFileRound, fileLoadVerdict, foreignEdits, foreignEditsStatus, importScopesFromSlice, importSlice, importTakeoffFromSlice, takeoffImportStatus,
+  copyName, copyTarget, embedCopy, embedDrawing, embedMarkupsFor, embedStatus, mergeStatus, ensureFileRound, fileLoadVerdict, foreignEdits, foreignEditsStatus, importScopesFromSlice, importSlice, importTakeoffFromSlice, takeoffImportStatus,
   migrateProjectTakeoffs, migrationStatus, MIGRATED_KEY, openingStatus, rebuildFromAnnots, rebuiltStatus, scopeImportStatus, sliceTables, takeNewerSlice, unsavedReason,
   type DrawingFile,
 } from './drawingEmbed.js'
@@ -494,6 +494,129 @@ describe('light mode files', () => {
     expect(second.kind).toBe('written')
     // A stale stamp, but the file already says exactly what this window holds: nothing to fight over.
     expect((await embedDrawing({ ...mine, expectStamp: seen })).kind).toBe('unchanged')
+  })
+
+  /*
+   * Aaron, 2026-12-02: an agent's save was refused ("another save reached
+   * the working copy after I opened it") while he moved around the set, and
+   * it fell back to a copy. Two writers on one PDF now end with both.
+   */
+  describe('two writers on one PDF', () => {
+    const page = (id: string) => `${id}-p0`
+    async function twoWindows() {
+      await seedTakeoff(db, docId)
+      const file = memoryFile(await blankPdf())
+      const mine = { db, documentId: docId, relativePath: 'A-101.pdf', displayName: 'A-101', appVersion: 't', file, allScopes: true }
+      const first = await embedDrawing({ ...mine, expectStamp: null, base: { documentId: docId, tables: {} } })
+      if (first.kind !== 'written') throw new Error(first.kind)
+      const seen = { stamp: first.stamp!, base: { documentId: docId, tables: first.tables! } }
+      // The other window opens the PDF as this one saved it.
+      const other = await freshDb('A-101.pdf')
+      const opened = (await readSheetEmbed(file.bytes)).slice!
+      await importSlice(other.db, other.docId, opened)
+      const theirs = { db: other.db, documentId: other.docId, relativePath: 'A-101.pdf', displayName: 'A-101', appVersion: 't', file, allScopes: true,
+        expectStamp: sliceStamp(opened), base: { documentId: opened.documentId, tables: opened.tables } }
+      return { file, mine, seen, other, theirs }
+    }
+    const live = async (d: typeof db) => (await d.all<{ id: string }>('SELECT id FROM markups WHERE deleted_at IS NULL ORDER BY id')).map((r) => r.id)
+    const inFile = async (bytes: Uint8Array) => ((await readSheetEmbed(bytes)).slice!.tables.markups ?? []).map((r) => String(r.id)).sort()
+
+    it('takes in what the other saved and saves both, instead of refusing', async () => {
+      const { file, mine, seen, other, theirs } = await twoWindows()
+      await other.db.run(`INSERT INTO markups(id,document_id,page_id,scope_id,kind,geometry_json,origin,created_at,updated_at)
+        VALUES('theirs',?,?,'s1','area',?,'agent',?,?)`, [other.docId, page(other.docId), JSON.stringify([sq(0.6, 0.6, 0.7, 0.7)]), NOW, NOW])
+      expect((await embedDrawing(theirs)).kind).toBe('written')
+
+      await db.run(`UPDATE markups SET geometry_json = ?, updated_at = ? WHERE id = 'm1'`, [JSON.stringify([sq(0.1, 0.2, 0.4, 0.4)]), '2026-12-02T00:00:00.000Z'])
+      const out = await embedDrawing({ ...mine, expectStamp: seen.stamp, base: seen.base })
+      expect(out.kind).toBe('written')
+      if (out.kind !== 'written') return
+      expect(out.merged).toMatchObject({ markups: 1, scopes: 0, removed: 0, keptOurs: 0 })
+      expect(mergeStatus(out.merged!, 'A-101')).toBe('1 markup saved into A-101 from elsewhere came in here, and both are saved')
+      expect(await live(db)).toEqual(['m1', 'theirs'])
+      expect(await inFile(file.bytes)).toEqual(['m1', 'theirs'])
+      // This window's change is what the file says for m1.
+      const m1 = (await readSheetEmbed(file.bytes)).slice!.tables.markups!.find((r) => r.id === 'm1')!
+      expect(JSON.parse(String(m1.geometry_json))).toEqual([sq(0.1, 0.2, 0.4, 0.4)])
+
+      // And the next save from either side goes straight through.
+      await db.run(`UPDATE markups SET geometry_json = ? WHERE id = 'm1'`, [JSON.stringify([sq(0.1, 0.2, 0.45, 0.45)])])
+      const again = await embedDrawing({ ...mine, expectStamp: out.stamp!, base: { documentId: docId, tables: out.tables! } })
+      expect(again.kind).toBe('written')
+      expect(again.kind === 'written' ? again.merged : 'x').toBeUndefined()
+    })
+
+    it('takes a removal the other made of something this window left alone', async () => {
+      const { file, mine, seen, other, theirs } = await twoWindows()
+      await other.db.run(`UPDATE markups SET deleted_at = ? WHERE id = 'm1'`, [NOW])
+      expect((await embedDrawing(theirs)).kind).toBe('written')
+
+      await db.run(`INSERT INTO markups(id,document_id,page_id,scope_id,kind,geometry_json,origin,created_at,updated_at)
+        VALUES('mine2',?,?,'s1','area',?,'user',?,?)`, [docId, page(docId), JSON.stringify([sq(0.5, 0.5, 0.6, 0.6)]), NOW, NOW])
+      const out = await embedDrawing({ ...mine, expectStamp: seen.stamp, base: seen.base })
+      expect(out.kind).toBe('written')
+      expect(out.kind === 'written' ? out.merged : null).toMatchObject({ markups: 0, removed: 1 })
+      expect(await live(db)).toEqual(['mine2'])
+      expect(await inFile(file.bytes)).toEqual(['mine2'])
+      // Marked deleted, not gone: undo and the trail still find it.
+      expect((await db.all('SELECT id FROM markups WHERE id = ?', ['m1'])).length).toBe(1)
+    })
+
+    it('keeps this window\'s version of something both changed, and says so', async () => {
+      const { file, mine, seen, other, theirs } = await twoWindows()
+      await other.db.run(`UPDATE markups SET geometry_json = ?, updated_at = ? WHERE id = 'm1'`, [JSON.stringify([sq(0.1, 0.1, 0.2, 0.2)]), '2026-12-01T00:00:00.000Z'])
+      await other.db.run(`UPDATE scopes SET label = 'ACT-1 Ceiling (rev)', updated_at = ? WHERE id = 's1'`, ['2026-12-01T00:00:00.000Z'])
+      expect((await embedDrawing(theirs)).kind).toBe('written')
+
+      await db.run(`UPDATE markups SET geometry_json = ?, updated_at = ? WHERE id = 'm1'`, [JSON.stringify([sq(0.1, 0.2, 0.4, 0.4)]), '2026-12-02T00:00:00.000Z'])
+      const out = await embedDrawing({ ...mine, expectStamp: seen.stamp, base: seen.base })
+      expect(out.kind).toBe('written')
+      if (out.kind !== 'written') return
+      // Their scope rename came in; the markup both moved is this window's.
+      expect(out.merged).toMatchObject({ scopes: 1, keptOurs: 1 })
+      expect((await db.all<{ label: string }>('SELECT label FROM scopes WHERE id = ?', ['s1']))[0]!.label).toBe('ACT-1 Ceiling (rev)')
+      const m1 = (await readSheetEmbed(file.bytes)).slice!.tables.markups!.find((r) => r.id === 'm1')!
+      expect(JSON.parse(String(m1.geometry_json))).toEqual([sq(0.1, 0.2, 0.4, 0.4)])
+      expect(mergeStatus(out.merged!, 'A-101')).toMatch(/1 item was changed in both places: this window's version was kept/)
+    })
+
+    it('merges against the takeoff as it was opened, before this window has saved', async () => {
+      // This window opened the PDF after someone saved a takeoff into it.
+      await seedTakeoff(db, docId)
+      const file = memoryFile(await blankPdf())
+      expect((await embedDrawing({ db, documentId: docId, relativePath: 'A-101.pdf', displayName: 'A-101', appVersion: 't', file, allScopes: true })).kind).toBe('written')
+      const opened = (await readSheetEmbed(file.bytes)).slice!
+      const me = await freshDb('A-101.pdf')
+      await importSlice(me.db, me.docId, opened)
+      const meOpts = { db: me.db, documentId: me.docId, relativePath: 'A-101.pdf', displayName: 'A-101', appVersion: 't', file, allScopes: true }
+      // Its tab from before (or another window) saves a scope rename and a new markup after that.
+      await db.run(`UPDATE scopes SET label = 'ACT-1 Ceiling (rev)', updated_at = ? WHERE id = 's1'`, ['2026-12-01T00:00:00.000Z'])
+      await db.run(`INSERT INTO markups(id,document_id,page_id,scope_id,kind,geometry_json,origin,created_at,updated_at)
+        VALUES('late',?,?,'s1','area',?,'agent',?,?)`, [docId, page(docId), JSON.stringify([sq(0.6, 0.6, 0.7, 0.7)]), NOW, NOW])
+      expect((await embedDrawing({ db, documentId: docId, relativePath: 'A-101.pdf', displayName: 'A-101', appVersion: 't', file, allScopes: true })).kind).toBe('written')
+      // This window draws and saves: both arrive, nothing is held against it.
+      await me.db.run(`INSERT INTO markups(id,document_id,page_id,scope_id,kind,geometry_json,origin,created_at,updated_at)
+        VALUES('mine2',?,?,'s1','area',?,'user',?,?)`, [me.docId, page(me.docId), JSON.stringify([sq(0.5, 0.5, 0.55, 0.55)]), NOW, NOW])
+      const out = await embedDrawing({ ...meOpts, expectStamp: sliceStamp(opened), base: { documentId: opened.documentId, tables: opened.tables } })
+      expect(out.kind).toBe('written')
+      expect(out.kind === 'written' ? out.merged : null).toMatchObject({ markups: 1, scopes: 1, keptOurs: 0 })
+      expect(await inFile(file.bytes)).toEqual(['late', 'm1', 'mine2'])
+      expect((await me.db.all<{ label: string }>('SELECT label FROM scopes WHERE id = ?', ['s1']))[0]!.label).toBe('ACT-1 Ceiling (rev)')
+    })
+
+    it('brings the other\'s changes in even when this window has nothing new of its own', async () => {
+      const { file, mine, seen, other, theirs } = await twoWindows()
+      await other.db.run(`INSERT INTO markups(id,document_id,page_id,scope_id,kind,geometry_json,origin,created_at,updated_at)
+        VALUES('theirs',?,?,'s1','area',?,'agent',?,?)`, [other.docId, page(other.docId), JSON.stringify([sq(0.6, 0.6, 0.7, 0.7)]), NOW, NOW])
+      expect((await embedDrawing(theirs)).kind).toBe('written')
+      const writes = file.writes
+      const out = await embedDrawing({ ...mine, expectStamp: seen.stamp, base: seen.base })
+      expect(['written', 'unchanged']).toContain(out.kind)
+      expect(await live(db)).toEqual(['m1', 'theirs'])
+      expect(await inFile(file.bytes)).toEqual(['m1', 'theirs'])
+      // Nothing of this window's to add: the file is not rewritten for it.
+      if (out.kind === 'unchanged') expect(file.writes).toBe(writes)
+    })
   })
 
   it('leaves behind markups whose sheet is missing or another size, and says how many', async () => {

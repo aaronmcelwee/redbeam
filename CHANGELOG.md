@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.150 — 2026-12-02
+
+### Saving with an AI app in the same PDF
+
+- **Two saves into one PDF now end with both.** When Claude or ChatGPT is working in a PDF you have open, and a save finds that something else saved into it first, REDBEAM now brings those changes into what you see and saves everything together. It used to refuse ("someone else saved a takeoff into this PDF") and leave the AI app to save a copy, with the takeoff split between two files. If the same markup was changed in both places, the version open in this window is kept, and the status bar says so. Something the other side removed is removed here too, unless you changed it.
+- **Moving to another tab no longer pulls a PDF out from under an AI app.** A tab you leave stays loaded while an AI app is working in it, however long its last step has taken. Before, a step that ran past two minutes could have the tab closed and reopened under it, which is what made its next save fail.
+
 ## 0.3.149 — 2026-12-01
 
 ### One toolbar, showing only what you need

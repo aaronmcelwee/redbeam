@@ -208,6 +208,18 @@ export default function App() {
     const tab = tabFor(tabsRef.current, file)
     if (tab === undefined) return false
     if (tab.owner !== undefined && roster.agent(tab.owner)?.state !== 'gone') return true
+    /*
+     * A session working in the person's own tab (a guest), or with a call
+     * running in it. Without this, a session that had been thinking or
+     * running one long batch for two minutes had the tab let go under it
+     * when the person moved to another tab: the rest of its batch went into
+     * a store that was gone, the tab opened again from the file without it,
+     * and its save then met its own earlier one and was refused (Aaron,
+     * 2026-12-02). The background sweep already kept such a PDF.
+     */
+    const agents = roster.get().agents
+    if (agents.some((a) => a.state !== 'gone' && a.guestIn.some((f) => samePath(f, file)))) return true
+    if (agents.some((a) => a.activity?.busy === true && a.activity.file !== null && samePath(a.activity.file, file))) return true
     return Date.now() - (usedRef.current.get(foldPath(file)) ?? 0) < 120_000
   }, [])
 

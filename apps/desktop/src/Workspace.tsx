@@ -139,8 +139,8 @@ import { ScalePicker } from './scale/ScalePicker.js'
 import { exportMarkedPdf, type RangedMarkedPdf } from './export/markedPdf.js'
 import {
   copyInput, copyName, copyTarget, type CopyTarget, embedCopy, embedDrawing, embedStatus, ensureFileRound, fileLoadVerdict, foreignEdits, foreignEditsStatus, importScopesFromSlice, importTakeoffFromSlice, takeoffImportStatus, importSlice, rebuildFromAnnots, rebuiltStatus,
-  migrateProjectTakeoffs, migrationStatus, openingStatus, scopeImportStatus, takeNewerSlice, unsavedReason,
-  type EmbedOutcome, type FileLoad,
+  mergeStatus, migrateProjectTakeoffs, migrationStatus, openingStatus, scopeImportStatus, takeNewerSlice, unsavedReason,
+  type EmbedOutcome, type FileLoad, type SliceBase,
 } from './export/drawingEmbed.js'
 import {
   drawingsToTransfer, oldDrawingAt, undrawnPending, transferComplete, transferOffer, transferOldProject, transferStatus, type TransferResult,
@@ -6173,6 +6173,12 @@ export default function Workspace({
    */
   const seenStampRef = useRef(new Map<string, string | null>())
   /**
+   * Light: the takeoff itself that `seenStampRef` names, so a save that finds
+   * someone else's in the file merges theirs in rather than refusing
+   * (`mergeSlice`).
+   */
+  const seenTablesRef = useRef(new Map<string, SliceBase>())
+  /**
    * Sheets turned in this window, per document: page index to degrees. Handed
    * to every save of that drawing, which writes /Rotate onto the page so the
    * PDF opens turned in Bluebeam as well as here.
@@ -6224,8 +6230,21 @@ export default function Workspace({
         allScopes: light,
         ...(pageRotationsRef.current.has(docId) ? { pageRotations: pageRotationsRef.current.get(docId)! } : {}),
         ...(light && seenStampRef.current.has(docId) ? { expectStamp: seenStampRef.current.get(docId) ?? null } : {}),
+        ...(light && seenTablesRef.current.has(docId) ? { base: seenTablesRef.current.get(docId)! } : {}),
       })
       if ((out.kind === 'written' || out.kind === 'unchanged') && out.stamp !== undefined) seenStampRef.current.set(docId, out.stamp)
+      if ((out.kind === 'written' || out.kind === 'unchanged') && out.tables !== undefined) seenTablesRef.current.set(docId, { documentId: doc.id, tables: out.tables })
+      if ((out.kind === 'written' || out.kind === 'unchanged') && out.merged !== undefined) {
+        // What came in from the other save shows here now.
+        try {
+          await syncMarkups()
+          await refreshScopes()
+          setProjectCalibrations(await listAllCalibrations(db))
+          await reloadRegions(db)
+        } catch { /* it shows on the next change */ }
+        const said = mergeStatus(out.merged, name)
+        if (said !== null) setStatus(said)
+      }
       lastSaveRef.current = {
         tick: out.kind === 'written' || out.kind === 'unchanged' ? tickAtStart : (lastSaveRef.current?.tick ?? -1),
         kind: out.kind, at: new Date().toISOString(),
@@ -6267,7 +6286,7 @@ export default function Workspace({
     const next = (embedChainRef.current.get(docId) ?? Promise.resolve()).then(guarded, guarded)
     embedChainRef.current.set(docId, next.then(() => undefined))
     return next
-  }, [documents, projectPath, setStatus, light])
+  }, [documents, projectPath, setStatus, light, syncMarkups, refreshScopes, reloadRegions])
 
   /**
    * Light mode's round: one, named after the file, holding every scope.
@@ -6573,7 +6592,10 @@ export default function Workspace({
           }
           return
         }
-        if (light && firstLook) seenStampRef.current.set(doc.id, sliceStamp(reading.slice))
+        if (light && firstLook) {
+          seenStampRef.current.set(doc.id, sliceStamp(reading.slice))
+          seenTablesRef.current.set(doc.id, reading.slice === null ? { documentId: doc.id, tables: {} } : { documentId: reading.slice.documentId, tables: reading.slice.tables })
+        }
         /*
          * Bluebeam's areas and lengths become REDBEAM markups (export/adopt.ts).
          * After the slice is in: importing it needs a drawing with no markups.
@@ -9372,7 +9394,12 @@ export default function Workspace({
             ...(out.kind === 'failed' ? { message: out.message } : {}),
             ...(out.kind === 'held' ? { message: out.reason ?? 'the takeoff in this PDF has not finished loading, so nothing was written; call save again in a few seconds' } : {}),
             ...(out.kind === 'busy' ? { message: 'the PDF is open in another app; close it there, or save_copy' } : {}),
-            ...(out.kind === 'elsewhere' ? { message: 'someone else saved a takeoff into this PDF since it was opened; nothing was written. save_copy keeps this one' } : {}),
+            ...(out.kind === 'elsewhere' ? { message: 'someone else saved a takeoff into this PDF since it was opened and it could not be merged with this one; nothing was written. Call save again; save_copy keeps this one' } : {}),
+            // Another save (the person, another session, this tab before it was reopened) was merged in: both are in the PDF.
+            ...((out.kind === 'written' || out.kind === 'unchanged') && out.merged !== undefined ? {
+              merged: { markups: out.merged.markups, scopes: out.merged.scopes, other: out.merged.other, removed: out.merged.removed, keptOurs: out.merged.keptOurs },
+              message: mergeStatus(out.merged, 'the PDF') ?? 'another save was merged in; everything from both is in the PDF',
+            } : {}),
           }
         }
         /*
