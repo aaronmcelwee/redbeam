@@ -115,6 +115,65 @@ describe('drawing embed', () => {
     expect(embedStatus(out, 'A-101')).toMatch(/not saved into it/)
   })
 
+  it('waits out a file held by the sync client and saves once it lets go (OneDrive, 2026-12-02)', async () => {
+    await seedTakeoff(db, docId)
+    const file = memoryFile(await blankPdf())
+    // OneDrive is uploading: the first three writes are refused.
+    let held = 3
+    const realWrite = file.write
+    file.write = async (b, v) => (held-- > 0 ? false : realWrite(b, v))
+    const waited: number[] = []
+    const out = await embedDrawing({ db, documentId: docId, relativePath: 'A-101.pdf', displayName: 'A-101', appVersion: 't', file,
+      busyWaits: [500, 1000, 2000, 4000], sleep: async (ms) => { waited.push(ms) } })
+    expect(out.kind).toBe('written')
+    expect(waited).toEqual([500, 1000, 2000])
+    expect(file.writes).toBe(1)
+  })
+
+  it('says busy only once every wait has passed', async () => {
+    await seedTakeoff(db, docId)
+    const file = memoryFile(await blankPdf())
+    file.write = async () => false
+    const waited: number[] = []
+    const out = await embedDrawing({ db, documentId: docId, relativePath: 'A-101.pdf', displayName: 'A-101', appVersion: 't', file,
+      busyWaits: [500, 1000], sleep: async (ms) => { waited.push(ms) } })
+    expect(out.kind).toBe('busy')
+    expect(waited).toEqual([500, 1000])
+    expect(embedStatus(out, 'A-101')).toMatch(/OneDrive\/SharePoint sync/)
+  })
+
+  it('merges a newer version the sync client brought down while this window waited', async () => {
+    await seedTakeoff(db, docId)
+    const file = memoryFile(await blankPdf())
+    const mine = { db, documentId: docId, relativePath: 'A-101.pdf', displayName: 'A-101', appVersion: 't', file, allScopes: true }
+    const first = await embedDrawing({ ...mine, expectStamp: null, base: { documentId: docId, tables: {} } })
+    if (first.kind !== 'written') throw new Error(first.kind)
+    // On another computer, the same file gets a new markup; OneDrive brings that version down here.
+    const other = await freshDb('A-101.pdf')
+    const opened = (await readSheetEmbed(file.bytes)).slice!
+    await importSlice(other.db, other.docId, opened)
+    await other.db.run(`INSERT INTO markups(id,document_id,page_id,scope_id,kind,geometry_json,origin,created_at,updated_at)
+      VALUES('synced',?,?,'s1','area',?,'user',?,?)`, [other.docId, `${other.docId}-p0`, JSON.stringify([sq(0.6, 0.6, 0.7, 0.7)]), NOW, NOW])
+    const elsewhere = memoryFile(file.bytes)
+    expect((await embedDrawing({ db: other.db, documentId: other.docId, relativePath: 'A-101.pdf', displayName: 'A-101', appVersion: 't', file: elsewhere, allScopes: true })).kind).toBe('written')
+    // This window's write is refused while the download replaces the file.
+    await db.run(`UPDATE markups SET geometry_json = ? WHERE id = 'm1'`, [JSON.stringify([sq(0.1, 0.2, 0.4, 0.4)])])
+    const realWrite = file.write
+    let downloading = true
+    file.write = async (b, v) => {
+      if (!downloading) return realWrite(b, v)
+      downloading = false
+      file.bytes = elsewhere.bytes; file.bump()
+      return false
+    }
+    const out = await embedDrawing({ ...mine, expectStamp: first.stamp!, base: { documentId: docId, tables: first.tables! },
+      busyWaits: [500], sleep: async () => {} })
+    expect(out.kind).toBe('written')
+    expect(out.kind === 'written' ? out.merged : null).toMatchObject({ markups: 1 })
+    const ids = ((await readSheetEmbed(file.bytes)).slice!.tables.markups ?? []).map((r) => String(r.id)).sort()
+    expect(ids).toEqual(['m1', 'synced'])
+  })
+
   it('brings an embedded takeoff into another project that has none for the drawing', async () => {
     await seedTakeoff(db, docId)
     const file = memoryFile(await blankPdf())
@@ -812,7 +871,7 @@ describe('a Light file is saved into only once its own takeoff is in the window'
   it('asks before leaving only when leaving would lose something', () => {
     expect(unsavedReason({ kind: 'written', editedElsewhere: [], foreignKept: 0 }, 3)).toBeNull()
     expect(unsavedReason({ kind: 'unchanged' }, 3)).toBeNull()
-    expect(unsavedReason({ kind: 'busy' }, 0)).toContain('open in another app')
+    expect(unsavedReason({ kind: 'busy' }, 0)).toContain('OneDrive/SharePoint sync')
     expect(unsavedReason({ kind: 'failed', message: 'access denied' }, 0)).toContain('access denied')
     // Held back with nothing drawn here: the file is as it was found.
     expect(unsavedReason({ kind: 'held', reason: null }, 0)).toBeNull()

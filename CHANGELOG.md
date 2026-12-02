@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.151 — 2026-12-02
+
+### Saving in OneDrive and SharePoint folders
+
+- **A save waits for OneDrive instead of giving up.** While OneDrive or SharePoint is uploading a PDF, or bringing down a newer version, it holds the file for a few seconds (longer for a big set). A save that arrived then used to fail at once with "open in another app", and an AI app would save a copy. REDBEAM now waits and tries again for about 30 seconds. If the file is still held after that, it keeps trying every 30 seconds by itself, so nothing waits for your next change to be saved.
+- **A newer version from another computer is merged, not overwritten.** If OneDrive brings down a version someone saved on another computer while you work, your next save takes their changes in and saves both, the same way as 0.3.150 does for an AI app in the same PDF.
+
 ## 0.3.150 — 2026-12-02
 
 ### Saving with an AI app in the same PDF
