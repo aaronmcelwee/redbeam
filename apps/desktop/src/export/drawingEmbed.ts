@@ -418,9 +418,7 @@ export type EmbedOutcome =
  * would touch hundreds of synced files for nothing.
  */
 export async function embedDrawing(opts: EmbedDrawingOptions): Promise<EmbedOutcome> {
-  let out = await embedDrawingOnce(opts)
-  // A write refused after a read from memory: read the disk and try once more.
-  if (out.kind === 'busy' && opts.file.fromMemory?.() === true) out = await embedDrawingOnce(opts)
+  let out = await once(opts)
   /*
    * Someone else saved into the file since this window last read or wrote
    * it: another window or REDBEAM on the same PDF, or this one's own tab
@@ -437,14 +435,42 @@ export async function embedDrawing(opts: EmbedDrawingOptions): Promise<EmbedOutc
     const theirs = out.theirs
     const step = await mergeSlice(opts.db, opts.documentId, merged === null ? opts.base : merged.base, theirs)
     merged = merged === null ? step : addMerges(merged, step)
-    out = await embedDrawingOnce({ ...opts, expectStamp: sliceStamp(theirs) })
-    if (out.kind === 'busy' && opts.file.fromMemory?.() === true) out = await embedDrawingOnce({ ...opts, expectStamp: sliceStamp(theirs) })
+    out = await once({ ...opts, expectStamp: sliceStamp(theirs) })
   }
   if (merged !== null && (out.kind === 'written' || out.kind === 'unchanged')) return { ...out, merged }
   return out
 }
 
+/**
+ * One save, tried again while the file is busy.
+ *
+ * A write refused after a read from memory is tried at once from the disk:
+ * the file may simply have been saved by something else since. Then, with
+ * `busyWaits`, again after each wait. In a OneDrive or SharePoint folder the
+ * sync client holds the file while it hashes and uploads it (seconds for a
+ * drawing set, longer for a big one) and replaces it when a newer version
+ * comes down; either refused the save outright, which an agent read as
+ * "open in another app" and answered with a copy (Aaron, 2026-12-02: "That
+ * might be causing part of the saving issues"). Each try reads the file
+ * afresh, so a version that came down meanwhile is merged, not overwritten.
+ */
+async function once(opts: EmbedDrawingOptions): Promise<EmbedOutcome> {
+  let out = await embedDrawingOnce(opts)
+  if (out.kind === 'busy' && opts.file.fromMemory?.() === true) out = await embedDrawingOnce(opts)
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  for (const ms of opts.busyWaits ?? []) {
+    if (out.kind !== 'busy') break
+    await sleep(ms)
+    out = await embedDrawingOnce(opts)
+  }
+  return out
+}
+
 export interface EmbedDrawingOptions {
+  /** Waits (ms) between tries while the file is busy (a sync client or another app holding it); see `once`. None by default. */
+  busyWaits?: readonly number[]
+  /** For tests: how to wait. */
+  sleep?: (ms: number) => Promise<void>
   db: SqlDriver
   documentId: string
   relativePath: string
@@ -1647,7 +1673,7 @@ export function scopeImportStatus(result: ScopeImport, from: string): string {
 export function unsavedReason(outcome: EmbedOutcome, editsMade: number): string | null {
   switch (outcome.kind) {
     case 'busy':
-      return 'The PDF changed on disk or is open in another app, so the takeoff could not be saved into it.'
+      return 'The PDF is held by another app or by OneDrive/SharePoint sync, so the takeoff could not be saved into it yet.'
     case 'failed':
       return `The takeoff could not be saved into the PDF: ${outcome.message}`
     case 'elsewhere':
@@ -1670,7 +1696,7 @@ export function embedStatus(outcome: EmbedOutcome, name: string): string | null 
         ? `takeoff saved into ${name}. ${outcome.editedElsewhere.length} markup(s) changed in another app were left as that app saved them`
         : `takeoff saved into ${name}`
     case 'busy':
-      return `${name} changed on disk (open in Bluebeam?), so its takeoff was not saved into it this time`
+      return `${name} is held by another app or by OneDrive/SharePoint sync (open in Bluebeam?), so its takeoff was not saved into it yet; REDBEAM will try again`
     case 'failed':
       return `could not save the takeoff into ${name}: ${outcome.message}`
     case 'elsewhere':

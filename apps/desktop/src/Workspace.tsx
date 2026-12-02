@@ -256,6 +256,10 @@ const FALLBACK_DOC = { id: 'doc-sample', relativePath: 'sample.pdf', displayName
 
 /** How long after the last change a scope's numbers are saved. */
 const AUTO_SAVE_MS = 1500
+/** Waits between tries while a save finds the PDF held (OneDrive/SharePoint uploading it, Bluebeam); about 30 s in all. */
+const SAVE_BUSY_WAITS: readonly number[] = [500, 1000, 2000, 4000, 8000, 15000]
+/** Then, if it is still held, the save is tried again this much later, and again, until it goes in. */
+const SAVE_BUSY_RETRY_MS = 30_000
 /** An undo this soon after the same action means the action surprised the person. */
 const UNDO_SOON_MS = 5000
 /** Local midnight, as the ISO time runs are stamped in: where "today's save" begins. */
@@ -6205,6 +6209,10 @@ export default function Workspace({
     if (key !== null) rememberRebuiltDismissed(key)
     setRebuiltNote(null)
   }, [])
+  /** A save the file refused while busy, to try again (one timer per drawing). */
+  const busyRetryRef = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  useEffect(() => () => { for (const t of busyRetryRef.current.values()) clearTimeout(t); busyRetryRef.current.clear() }, [])
+  const saveRef2 = useRef<((docId: string, opts?: { quiet?: boolean }) => Promise<EmbedOutcome>) | null>(null)
   const saveTakeoffIntoDrawing = useCallback((docId: string, opts: { quiet?: boolean } = {}): Promise<EmbedOutcome> => {
     const db = dbRef.current
     const doc = documents.find((d) => d.id === docId)
@@ -6231,6 +6239,8 @@ export default function Workspace({
         ...(pageRotationsRef.current.has(docId) ? { pageRotations: pageRotationsRef.current.get(docId)! } : {}),
         ...(light && seenStampRef.current.has(docId) ? { expectStamp: seenStampRef.current.get(docId) ?? null } : {}),
         ...(light && seenTablesRef.current.has(docId) ? { base: seenTablesRef.current.get(docId)! } : {}),
+        // A synced folder's client holds the file while it uploads: wait it out (see drawingEmbed `once`).
+        busyWaits: SAVE_BUSY_WAITS,
       })
       if ((out.kind === 'written' || out.kind === 'unchanged') && out.stamp !== undefined) seenStampRef.current.set(docId, out.stamp)
       if ((out.kind === 'written' || out.kind === 'unchanged') && out.tables !== undefined) seenTablesRef.current.set(docId, { documentId: doc.id, tables: out.tables })
@@ -6252,6 +6262,17 @@ export default function Workspace({
       // A window that only looked has nothing to save over theirs, and nothing to say about it.
       if (out.kind === 'elsewhere' && (undoRef.current?.state.depth ?? 0) === 0) return { kind: 'unchanged' }
       const text = embedStatus(out, name)
+      /*
+       * Still held after every wait (a big set uploading, Bluebeam open):
+       * try again later by itself, so a takeoff with no further change is
+       * not left out of its file until someone touches it.
+       */
+      if (out.kind === 'busy' && !busyRetryRef.current.has(docId)) {
+        busyRetryRef.current.set(docId, setTimeout(() => {
+          busyRetryRef.current.delete(docId)
+          void saveRef2.current?.(docId, { quiet: true })
+        }, SAVE_BUSY_RETRY_MS))
+      }
       if (opts.quiet === true) {
         // An automatic save speaks only when it could not save, and only once
         // until the next one goes through.
@@ -6287,6 +6308,7 @@ export default function Workspace({
     embedChainRef.current.set(docId, next.then(() => undefined))
     return next
   }, [documents, projectPath, setStatus, light, syncMarkups, refreshScopes, reloadRegions])
+  saveRef2.current = saveTakeoffIntoDrawing
 
   /**
    * Light mode's round: one, named after the file, holding every scope.
@@ -9393,7 +9415,7 @@ export default function Workspace({
             } : {}),
             ...(out.kind === 'failed' ? { message: out.message } : {}),
             ...(out.kind === 'held' ? { message: out.reason ?? 'the takeoff in this PDF has not finished loading, so nothing was written; call save again in a few seconds' } : {}),
-            ...(out.kind === 'busy' ? { message: 'the PDF is open in another app; close it there, or save_copy' } : {}),
+            ...(out.kind === 'busy' ? { message: 'the PDF stayed held for 30 seconds, by another app (Bluebeam?) or by OneDrive/SharePoint still uploading it. Nothing is lost: REDBEAM saves it by itself once the file is free. Call save again in a minute; save_copy only if it is open in another app' } : {}),
             ...(out.kind === 'elsewhere' ? { message: 'someone else saved a takeoff into this PDF since it was opened and it could not be merged with this one; nothing was written. Call save again; save_copy keeps this one' } : {}),
             // Another save (the person, another session, this tab before it was reopened) was merged in: both are in the PDF.
             ...((out.kind === 'written' || out.kind === 'unchanged') && out.merged !== undefined ? {
