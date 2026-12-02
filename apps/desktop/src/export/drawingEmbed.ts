@@ -14,7 +14,7 @@ import type { SqlDriver } from '@redbeam/store'
 import { pageIdFor, pageNumberFrom } from '@redbeam/store'
 import { cutAreas, polylineLength, regionArea, ringsOverlap, squarePointsToSquareFeet } from '@redbeam/domain'
 import {
-  embedSheet, hash53, readSheetEmbed, type EmbedInput, type EmbedMarkup, type EmbedResult, type SheetEmbedReading, type SheetSlice, type SliceTables,
+  embedSheet, hash53, readSheetEmbed, sliceStamp, stableStringify, type EmbedInput, type EmbedMarkup, type EmbedResult, type SheetEmbedReading, type SheetSlice, type SliceTables,
 } from './sheetEmbed.js'
 import { adoptedTables, rebaseAdopted } from './adopt.js'
 import type { AnnotRewrite } from './annotRewrite.js'
@@ -398,10 +398,14 @@ const embedHere: SheetEmbedder = async (source, input) => ({ result: await embed
 export type EmbedOutcome =
   /** Light: not attempted, because the file's own takeoff is not (yet) in the window. */
   | { kind: 'held', reason: string | null }
-  | { kind: 'written', editedElsewhere: string[], foreignKept: number, stamp?: string | null, retired?: Record<string, string[]> }
-  | { kind: 'unchanged', stamp?: string | null }
-  /** Light: the PDF now carries a takeoff someone else saved since this window read it. Not written. */
-  | { kind: 'elsewhere' }
+  | { kind: 'written', editedElsewhere: string[], foreignKept: number, stamp?: string | null, retired?: Record<string, string[]>, tables?: SliceTables, merged?: SliceMerge }
+  | { kind: 'unchanged', stamp?: string | null, tables?: SliceTables, merged?: SliceMerge }
+  /**
+   * Light: the PDF now carries a takeoff someone else saved since this window
+   * read it, and it was not merged (no `base` to merge against). Not written.
+   * `theirs` is that takeoff.
+   */
+  | { kind: 'elsewhere', theirs?: SheetSlice }
   | { kind: 'nothing-to-embed' }
   | { kind: 'busy' }
   | { kind: 'failed', message: string }
@@ -414,10 +418,30 @@ export type EmbedOutcome =
  * would touch hundreds of synced files for nothing.
  */
 export async function embedDrawing(opts: EmbedDrawingOptions): Promise<EmbedOutcome> {
-  const first = await embedDrawingOnce(opts)
+  let out = await embedDrawingOnce(opts)
   // A write refused after a read from memory: read the disk and try once more.
-  if (first.kind === 'busy' && opts.file.fromMemory?.() === true) return embedDrawingOnce(opts)
-  return first
+  if (out.kind === 'busy' && opts.file.fromMemory?.() === true) out = await embedDrawingOnce(opts)
+  /*
+   * Someone else saved into the file since this window last read or wrote
+   * it: another window or REDBEAM on the same PDF, or this one's own tab
+   * from before it was let go and opened again. Refusing left the agent or
+   * the person with a copy and a takeoff split in two (Aaron, 2026-12-02:
+   * "saving appears to be a little fragile", an agent's save refused while
+   * he moved around the set). Their changes come into this window's
+   * takeoff, row by row against what both last shared, and the save goes
+   * through with both. A row both changed keeps this window's version.
+   * Another save can land in between; a few rounds settle it.
+   */
+  let merged: SliceMerge | null = null
+  for (let round = 0; round < 3 && out.kind === 'elsewhere' && out.theirs !== undefined && opts.base !== undefined; round++) {
+    const theirs = out.theirs
+    const step = await mergeSlice(opts.db, opts.documentId, merged === null ? opts.base : merged.base, theirs)
+    merged = merged === null ? step : addMerges(merged, step)
+    out = await embedDrawingOnce({ ...opts, expectStamp: sliceStamp(theirs) })
+    if (out.kind === 'busy' && opts.file.fromMemory?.() === true) out = await embedDrawingOnce({ ...opts, expectStamp: sliceStamp(theirs) })
+  }
+  if (merged !== null && (out.kind === 'written' || out.kind === 'unchanged')) return { ...out, merged }
+  return out
 }
 
 export interface EmbedDrawingOptions {
@@ -435,6 +459,19 @@ export interface EmbedDrawingOptions {
   expectStamp?: string | null
   /** Sheets turned in REDBEAM, page index to degrees; see `EmbedInput.pageRotations`. */
   pageRotations?: ReadonlyMap<number, number>
+  /**
+   * Light mode: the takeoff as this window last shared it with the file (read
+   * on opening, or written by its last save). With it, a save that finds
+   * someone else's takeoff in the file merges theirs in and saves both,
+   * instead of refusing (`mergeSlice`).
+   */
+  base?: SliceBase
+}
+
+/** A takeoff as it stood in the file, with the document id its rows carry. */
+export interface SliceBase {
+  documentId: string
+  tables: SliceTables
 }
 
 async function embedDrawingOnce(opts: EmbedDrawingOptions): Promise<EmbedOutcome> {
@@ -446,6 +483,8 @@ async function embedDrawingOnce(opts: EmbedDrawingOptions): Promise<EmbedOutcome
   const retired = outcome.kind === 'written' ? outcome.retired : undefined
   if (outcome.kind === 'written' || outcome.kind === 'unchanged') {
     try { await rebaseAdopted(opts.db, opts.documentId, rebase, retired) } catch { /* the next save writes it again */ }
+    // What the file now holds: the base the next save merges against.
+    return { ...outcome, tables }
   }
   return outcome
 }
@@ -509,8 +548,13 @@ async function embedWith(
       ...(opts.pageRotations === undefined ? {} : { pageRotations: opts.pageRotations }),
       ...(opts.expectStamp === undefined ? {} : { expectStamp: opts.expectStamp }),
     })
+    if (result.conflict === true) {
+      let theirs: SheetSlice | null = null
+      try { theirs = (await readSheetEmbed(source)).slice } catch { theirs = null }
+      opts.file.keep?.(source, current.version)
+      return theirs === null ? { kind: 'elsewhere' } : { kind: 'elsewhere', theirs }
+    }
     if (result.bytes === null) opts.file.keep?.(source, current.version)
-    if (result.conflict === true) return { kind: 'elsewhere' }
     if (result.bytes === null) return { kind: 'unchanged', stamp: result.stamp }
     const ok = await opts.file.write(result.bytes, current.version, appendsAt)
     if (!ok) return { kind: 'busy' }
@@ -555,7 +599,11 @@ async function embedRanged(
       ...(opts.pageRotations === undefined ? {} : { pageRotations: opts.pageRotations }),
       ...(opts.expectStamp === undefined ? {} : { expectStamp: opts.expectStamp }),
     })
-    if (result.conflict === true) return { kind: 'elsewhere' }
+    if (result.conflict === true) {
+      let theirs: SheetSlice | null = null
+      try { theirs = (await ranged.readEmbed()).slice } catch { theirs = null }
+      return theirs === null ? { kind: 'elsewhere' } : { kind: 'elsewhere', theirs }
+    }
     if (tail === null) return { kind: 'unchanged', stamp: result.stamp }
     if (!(await ranged.append(tail))) return { kind: 'busy' }
     return { kind: 'written', editedElsewhere: result.editedElsewhere, foreignKept: result.foreignKept, stamp: result.stamp, ...(result.retired === undefined ? {} : { retired: result.retired }) }
@@ -1197,6 +1245,168 @@ export async function takeNewerSlice(
     throw err
   }
   return { markups, scopes }
+}
+
+/** What `mergeSlice` brought in from another writer's takeoff. */
+export interface SliceMerge {
+  /** Markups and scopes they added or changed, now in this window too. */
+  markups: number
+  scopes: number
+  /** Other rows they added or changed (sheet scales, scale regions, sheet names). */
+  other: number
+  /** Rows they removed that this window had left alone, now removed here too. */
+  removed: number
+  /** Rows both sides changed: this window's version is kept. */
+  keptOurs: number
+  /** The takeoff merged against: the base for the next merge. */
+  base: SliceBase
+}
+
+function addMerges(a: SliceMerge, b: SliceMerge): SliceMerge {
+  return {
+    markups: a.markups + b.markups, scopes: a.scopes + b.scopes, other: a.other + b.other,
+    removed: a.removed + b.removed, keptOurs: a.keptOurs + b.keptOurs, base: b.base,
+  }
+}
+
+/**
+ * The tables a merge carries across, parents first, and what removing a row
+ * means in each. Runs, quantities and layouts are worked out again from the
+ * markups, and the documents row is this window's own.
+ */
+const MERGE_TABLES: ReadonlyArray<{ table: string, key: string, remove: 'soft' | 'archive' | 'delete' | 'never' }> = [
+  { table: 'pages', key: 'id', remove: 'never' },
+  { table: 'scopes', key: 'id', remove: 'archive' },
+  { table: 'calibrations', key: 'id', remove: 'delete' },
+  { table: 'scale_regions', key: 'id', remove: 'delete' },
+  { table: 'markups', key: 'id', remove: 'soft' },
+  { table: 'redbeam_meta', key: 'key', remove: 'delete' },
+]
+
+/** One table's rows by key, as text that compares equal when the rows are. */
+function rowsByKey(rows: ReadonlyArray<Record<string, unknown>> | undefined, key: string, from: string, to: string, table: string): Map<string, { said: Record<string, unknown>, row: Record<string, unknown> }> {
+  const out = new Map<string, { said: Record<string, unknown>, row: Record<string, unknown> }>()
+  for (const raw of rows ?? []) {
+    const row = rekey(raw, from, to)
+    const k = row[key]
+    if (typeof k !== 'string') continue
+    // A page row is made afresh in every store that opens the sheet: only what it says counts.
+    out.set(k, { said: table === 'pages' ? Object.fromEntries(Object.entries(row).filter(([c]) => !PAGE_BOOKKEEPING.has(c))) : row, row })
+  }
+  return out
+}
+
+/**
+ * Two versions of a row say the same thing. Only the columns both carry are
+ * compared: a store fills in defaults for columns a file written by an older
+ * REDBEAM did not carry, and that is not a change anyone made.
+ */
+function sameRow(a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b
+  for (const c of Object.keys(a)) {
+    if (!(c in b)) continue
+    if (stableStringify(a[c] ?? null) !== stableStringify(b[c] ?? null)) return false
+  }
+  return true
+}
+
+/** Columns of a page row that differ between two stores holding the same sheet. */
+const PAGE_BOOKKEEPING = new Set(['created_at', 'updated_at', 'text_indexed_at', 'native_text_available'])
+
+/**
+ * Bring another writer's takeoff into this window's, against the takeoff both
+ * last shared (`base`).
+ *
+ * Row by row, for the hand-made tables: a row they added or changed comes in,
+ * unless this window changed it too (then this window's stays, and is
+ * counted); a row they removed goes here too, unless this window changed it.
+ * Rows only this window changed stay as they are. Nothing is hard-deleted
+ * that a person drew: a markup is marked deleted and a scope archived, so
+ * undo history and the activity trail still make sense. Their activity
+ * entries are added to this window's.
+ */
+export async function mergeSlice(
+  db: SqlDriver,
+  documentId: string,
+  base: SliceBase,
+  theirs: SheetSlice,
+): Promise<SliceMerge> {
+  const ours = await sliceTables(db, documentId, { allScopes: true })
+  // Markups this window deleted are absent from `ours`, as a removal should be.
+  const result: SliceMerge = { markups: 0, scopes: 0, other: 0, removed: 0, keptOurs: 0, base: { documentId: theirs.documentId, tables: theirs.tables } }
+  const now = new Date().toISOString()
+  await db.exec('BEGIN')
+  try {
+    for (const { table, key, remove } of MERGE_TABLES) {
+      const b = rowsByKey(base.tables[table], key, base.documentId, documentId, table)
+      const h = rowsByKey(theirs.tables[table], key, theirs.documentId, documentId, table)
+      const o = rowsByKey(ours[table], key, documentId, documentId, table)
+      const keys = new Set([...b.keys(), ...h.keys()])
+      for (const k of keys) {
+        const bt = b.get(k)?.said
+        const ht = h.get(k)?.said
+        const ot = o.get(k)?.said
+        if (sameRow(ht, bt)) continue // they did not touch it
+        if (sameRow(ot, ht)) continue // both arrived at the same thing
+        if (!sameRow(ot, bt)) { if (table !== 'pages') result.keptOurs++; continue } // both changed it: ours stays
+        const row = h.get(k)?.row
+        if (row === undefined) {
+          if (remove === 'never' || ot === undefined) continue
+          if (remove === 'soft') await db.run('UPDATE markups SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL', [now, now, k])
+          else if (remove === 'archive') await db.run('UPDATE scopes SET archived_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL', [now, now, k])
+          else await db.run(`DELETE FROM ${table} WHERE ${key} = ?`, [k])
+          result.removed++
+          continue
+        }
+        if (table === 'redbeam_meta' && !(FILE_META_KEYS as readonly unknown[]).includes(k)) continue
+        const cols = Object.keys(row).filter((c) => IDENT.test(c))
+        if (!cols.includes(key)) continue
+        const sets = cols.filter((c) => c !== key).map((c) => `${c}=excluded.${c}`).join(',')
+        // A markup deleted here and changed there: theirs is live, so it comes back live.
+        const revive = table === 'markups' && !cols.includes('deleted_at') ? ', deleted_at=NULL' : ''
+        const sql = `INSERT INTO ${table}(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`
+          + (sets === '' ? ` ON CONFLICT(${key}) DO NOTHING` : ` ON CONFLICT(${key}) DO UPDATE SET ${sets}${revive}`)
+        try {
+          await db.run(sql, cols.map((c) => row[c]))
+        } catch {
+          // Another row holds its sheet (one scale per sheet): theirs replaces it.
+          if (table !== 'calibrations') continue
+          try {
+            await db.run(`INSERT OR REPLACE INTO ${table}(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`, cols.map((c) => row[c]))
+          } catch { continue }
+        }
+        if (table === 'markups') result.markups++
+        else if (table === 'scopes') result.scopes++
+        else if (table !== 'pages') result.other++
+      }
+    }
+    // Who did what: their entries join this window's.
+    for (const raw of theirs.tables['activity'] ?? []) {
+      const cols = Object.keys(raw).filter((c) => IDENT.test(c))
+      if (!cols.includes('id')) continue
+      try {
+        await db.run(`INSERT OR IGNORE INTO activity(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`, cols.map((c) => raw[c]))
+      } catch { /* an older activity table: the trail is not the takeoff */ }
+    }
+    await db.exec('COMMIT')
+  } catch (err) {
+    await db.exec('ROLLBACK')
+    throw err
+  }
+  return result
+}
+
+/** A short line for the status bar after a save merged someone else's changes in, or null when it brought nothing. */
+export function mergeStatus(merge: SliceMerge, name: string): string | null {
+  const parts: string[] = []
+  if (merge.markups > 0) parts.push(`${merge.markups} markup${merge.markups === 1 ? '' : 's'}`)
+  if (merge.scopes > 0) parts.push(`${merge.scopes} scope${merge.scopes === 1 ? '' : 's'}`)
+  if (merge.other > 0) parts.push(`${merge.other} other change${merge.other === 1 ? '' : 's'}`)
+  if (merge.removed > 0) parts.push(`${merge.removed} removal${merge.removed === 1 ? '' : 's'}`)
+  if (parts.length === 0 && merge.keptOurs === 0) return null
+  const took = parts.length === 0 ? '' : `${parts.join(', ')} saved into ${name} from elsewhere came in here, and both are saved`
+  const kept = merge.keptOurs === 0 ? '' : `${merge.keptOurs} item${merge.keptOurs === 1 ? ' was' : 's were'} changed in both places: this window's version was kept`
+  return [took, kept].filter((t) => t !== '').join('. ')
 }
 
 /**
