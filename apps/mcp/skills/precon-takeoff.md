@@ -1,7 +1,7 @@
 ---
 name: "precon-takeoff"
 description: "Use after precon intake is approved: define each scope from the drawings for Aaron's sign-off, then do the RedBeam takeoff with layouts, quantities, detail and finish call-outs."
-master: "2026-11-27 sha256:efd857516922"
+master: "2026-12-03 sha256:504ec9b89c42"
 ---
 
 # Precon takeoff
@@ -16,7 +16,9 @@ Step 2 of the Maxxit estimating codex. It starts from a scope brief that Aaron a
 ## Hard rules
 
 - **Always work on a copy** unless Aaron says to work in the open file — his instruction wins. Never write takeoff into a file another estimator has worked on. When he says to work in his open file, work in it directly: your session has its own view there, so nothing on his screen moves and REDBEAM never asks him to allow it.
-  - Make a working copy, e.g. `<Project>\1 Data\MAXXiT\Blind Takeoff - Claude\<set> - BLIND TAKEOFF.pdf`.
+  - Make one working copy in a `Takeoff` folder next to the source drawings in the client folder, e.g. `<Project>\1 Data\Client\<YYMMDD> - <request>\Takeoff\<set> - TAKEOFF.pdf`. Never put takeoffs in `1 Data\MAXXiT`.
+  - Keep one file per session: save over it every time. Never create revisions (r2, r3) of a takeoff within a session.
+  - Save the proof images of every place the scope appears in the same `Takeoff` folder.
   - On a blind run, strip or hide the embedded markups in that copy first.
   - The PDF is the only record. There is no sidecar file.
 - **Spacing is always on-centre** for baffles, planks, slats and any other repeating member. Measure member centre to member centre. Never report a gap plus product thickness.
@@ -28,7 +30,7 @@ Step 2 of the Maxxit estimating codex. It starts from a scope brief that Aaron a
 - **RCPs can't be trusted alone: spacing needs a second, non-RCP confirmation.** Every repeating-member scope needs two sources that agree: the RCP linework plus at least one of a dimensioned section or detail through that mark (read at its own scale), or a ceiling assembly or finish schedule entry that states the spacing. Search for them with `redbeam_find_text` ("O.C", "CENTRE", "SPACING", the mark, "BAFFLE", "DETAILS - CEILINGS"). Ignore "200mm"-style hits that are only scale-bar labels. In the scope definition table, give each source with its sheet and detail number (e.g. "200 OC: detail 1/32403 at 1:5, ceiling assembly C6 on A-10340, RCP linework 5.67 pt at 1:100"). Where only the RCP gives spacing, mark it UNCONFIRMED, list it as a question for Aaron, and don't present it as settled. Where the sources disagree, the section or detail wins, and you report the difference. Written bay dimensions on lighting or power plans also count as a second written source for spacing: cite them, but report them as RCP-family (the same plan drawn for another trade), never as a section or detail.
 - **Every section and detail carries its own scale.** Before measuring spacing or member size on one, read the scale printed under its title (`redbeam_read_scale` lists each stated scale with its box), draw a scale region over that detail with `redbeam_begin_scale_region` + `redbeam_set_region_scale {presetId}`, and check it against a written dimension in the detail. Never measure a detail at the sheet's scale. A written dimension beats any measurement.
 - **Read spacing off the RCP's linework only when no section or note gives it**, from member centre to member centre. `redbeam_detect_pattern` counts a member drawn as two faces once, at its centre, and tells members drawn differently apart (`memberTypes`, `sequence`, `repeat`: e.g. a beam every 4th member, slabs between). Check its spacing against `get_lines` before you rely on it.
-- **Measure every area, not every mark.** The same tag can change spacing, member mix or direction from room to room. Read OC and member rhythm in each room separately and make one scope per distinct spacing.
+- **Measure every area, not every mark.** The same tag can change spacing, member mix or direction from room to room. Read OC and member rhythm in each room separately. Areas of the same ceiling type (same product, size, finish and spacing) go in one scope, even across rooms; give each area its own direction and origin. Make a separate scope only where the product, size, finish or spacing differs.
 - **Count every member type.** Perimeter frames, intermediate beams and in-fill slabs/fins are separate line items even under one tag. Match each drawn member's hatch to the legend before deciding it is "just another baffle".
 - **Layouts sit on the architect's grid.** For panels, tiles and boxes, the area edge is the drawn field edge and the origin is a drawn grid intersection, never the area's corner by default. Derive the module from the drawn grid, not from an assumed size.
 - **Yield granularity:**
@@ -65,6 +67,7 @@ Step 2 of the Maxxit estimating codex. It starts from a scope brief that Aaron a
    - **Mixed-member rhythm.** Where one member type repeats every Nth position (e.g. Beam every 4th, Slab between), record N and the first beam position; build it as a custom pattern with one `lines` layer per member offset, plus the perimeter frame as its own linear scope drawn on the frame centreline.
    - **Panel/tile grids:** find the drawn major grid lines (vector lines or a grey-band profile of a render), record the module, the count across and down, and the grid intersection to use as origin.
    - **3D / cloud ceilings:** look for sections, building sections, elevations and details. If none show the profile, model plan extents only, label the slope/upturn as unknown, and list the questions.
+3b. **Show the scope everywhere it appears.** Beyond the RCP, check every sheet (sections, building sections, enlarged details, elevations, millwork details, perspectives, renderings, cover sheet) for the scope. Mark each occurrence up in the working copy with a callout stating what it shows (count, OC, depth, heights), and export a marked-up close-up of each to the `Takeoff` folder. Show Aaron the images; never just state that a sheet was checked. Note: `redbeam_create_note` places notes on the session's current sheet, so call `redbeam_go_to_page` before each sheet's notes.
 4. **Detail call-outs:** search with `redbeam_find_text` for each detail referenced from the plans and schedules. Record:
    - the detail number and sheet;
    - what it governs: suspension, wall trim, terminations, fixture integration;
@@ -109,7 +112,7 @@ Step 2 of the Maxxit estimating codex. It starts from a scope brief that Aaron a
    - Try half on each scope that has cut pieces, and keep it only where stock drops.
    - Work out what quarter would save without applying it. If it helps, ask Aaron.
 7. **Save:** run `redbeam_save`.
-   - If it refuses because another app wrote to the file, run `redbeam_save_copy`, reopen the copy, and confirm the scopes still carry their product type, specifications, directions and origins. Re-enter anything that was lost.
+   - If it refuses because another app wrote to the file (often SharePoint sync), do not start a new version. Tell Aaron and ask how to proceed. Only if he agrees to a copy, run `redbeam_save_copy`, reopen it, confirm the scopes still carry their product type, specifications, directions and origins, re-enter anything lost, and make that copy the single working file from then on.
    - Tell Aaron which sheets carry the takeoff. His screen is his: you cannot turn his page or switch on his layout preview. He can click your session in the Agents list to go to your sheet.
 
 ## C. Sign-off checks (before the takeoff is final)
@@ -136,5 +139,5 @@ The takeoff can go to Aaron for estimator-assisted review before these pass, but
 - **RedBeam gaps and bugs** hit during the run. For a hard set, offer to package the relevant sheets, a README of what went wrong and why, overlay images and any scripts for the REDBEAM developer chat.
 - **Feedback to send, for approval.** Keep a running note through the session of (1) REDBEAM problems you hit: an error, a call that did nothing, a wrong quantity, something drawn wrong or slow; and (2) improvements to this skill: a step it got wrong or left out, or anything the person corrected you on that the skill should have told you. Before finishing, show the person both lists, one line each with what you would send, and ask which to submit. Submit only the ones they approve: each problem with `redbeam_report_problem` (becomes a "bug report" issue), each skill idea with `redbeam_suggest_skill_improvement` (`skill`, `summary` = what the agent should do differently, `suggestion` = the wording, `why` = what happened; becomes a "skill suggestion" issue that is reviewed before the skill changes). Keep client names and prices out of both. Keep following the skill as written until a change is approved. If there is nothing to report, say so in one line.
 - **Sign-off checks (Part C):** the second-pass log by sheet, the vertical height table, projected vs installed LF by platform or zone, the sheet-and-scope reconciliation when comparing with another takeoff, and the assumptions Aaron is accepting.
-- **File:** the path of the saved working copy.
+- **File:** the path of the single saved working copy in the client folder's `Takeoff` folder.
 - **Finish the session:** once the feedback above is submitted or declined, call `redbeam_end_session {summary}` with one line on what was saved, so REDBEAM hands the PDF back to Aaron.
