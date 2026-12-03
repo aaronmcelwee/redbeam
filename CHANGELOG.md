@@ -4,6 +4,15 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.152 — 2026-12-03
+
+### Takeoff guide for AI apps
+
+- **Takeoffs are saved next to the drawings, as one file.** The takeoff guide REDBEAM hands Claude and ChatGPT now has them keep a single working copy in a `Takeoff` folder beside the client's drawings, save over it every time instead of making r2 or r3 revisions, and put the proof images in the same folder.
+- **One scope per ceiling type.** Areas with the same product, size, finish and spacing now go in one scope even across rooms, each with its own direction and origin. A separate scope is made only where one of those differs.
+- **The scope is shown everywhere it appears.** Beyond the ceiling plan, the AI app checks sections, details, elevations and renderings, marks each place up with a note saying what it shows, and shows you a close-up of each instead of just saying the sheet was checked.
+- **A save blocked by OneDrive asks you first.** If another app wrote to the file, the AI app tells you and asks how to go on before it saves a copy.
+
 ## 0.3.151 — 2026-12-02
 
 ### Saving in OneDrive and SharePoint folders
