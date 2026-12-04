@@ -413,7 +413,7 @@ function median(xs: number[]): number {
 const noun = (kind: SnapshotCard['kind'], n: number) =>
   kind === 'count' ? `${n} count${n === 1 ? '' : 's'}` : `${n} run${n === 1 ? '' : 's'}`
 
-export function caption(pen: Pen, card: SnapshotCard, at: Frame, color: RGB): void {
+function caption(pen: Pen, card: SnapshotCard, at: Frame, color: RGB): void {
   const { page } = pen
   const y1 = at.y - 11
   const y2 = at.y - 23
@@ -478,15 +478,15 @@ function scaleWords(cards: readonly SnapshotCard[]): string {
   return unscaled && labels.length > 0 ? `${said}; some not to scale` : said
 }
 
-/** One entry of a picture's key: what a mark means, drawn at (x, y) in the scope's colour. */
-export interface LegendKey { label: string; draw: (x: number, y: number) => void }
-
-/** The key to the emphasis the pictures use, for these cards, in the scope's own colour. */
-export function legendKeys(pen: Pen, color: RGB, cards: readonly SnapshotCard[]): LegendKey[] {
+function header(pen: Pen, scope: SnapshotScope, cards: readonly SnapshotCard[], continued: boolean): void {
   const { page } = pen
+  wordmark(page, PAGE.w - M.right - 78, M.top + 1, 78)
+  kicker(pen, M.left, PAGE.h - M.top - 8, continued ? 'Takeoff snapshots, continued' : 'Takeoff snapshots')
+  const color = hex(scope.color)
+  const ty = PAGE.h - M.top - 34
 
   // The key to the emphasis, in the scope's own colour, right of the title.
-  const keys: LegendKey[] = []
+  const keys: Array<{ label: string; draw: (x: number, y: number) => void }> = []
   const tone = (opacity: number) =>
     rgb(color.red * opacity + 1 - opacity, color.green * opacity + 1 - opacity, color.blue * opacity + 1 - opacity)
   const swatch = (opacity: number) => (x: number, y: number) =>
@@ -533,16 +533,6 @@ export function legendKeys(pen: Pen, color: RGB, cards: readonly SnapshotCard[])
       page.drawLine({ start: { x: x + 2, y: y + 2.5 }, end: { x: x + 9, y: y + 2.5 }, thickness: 0.6, color: hex('#B5B9BE') })
     },
   })
-  return keys
-}
-
-function header(pen: Pen, scope: SnapshotScope, cards: readonly SnapshotCard[], continued: boolean): void {
-  const { page } = pen
-  wordmark(page, PAGE.w - M.right - 78, M.top + 1, 78)
-  kicker(pen, M.left, PAGE.h - M.top - 8, continued ? 'Takeoff snapshots, continued' : 'Takeoff snapshots')
-  const color = hex(scope.color)
-  const ty = PAGE.h - M.top - 34
-  const keys = legendKeys(pen, color, cards)
   const keyW = keys.reduce((n, k) => n + 16 + pen.text.widthOfTextAtSize(k.label, 7), 0) + (keys.length - 1) * 14
   let kx = PAGE.w - M.right - keyW
   const ky = ty - 17

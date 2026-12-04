@@ -8577,7 +8577,6 @@ export default function Workspace({
           try {
             built = await takeoffImagesInWorker(async () => ({
               ...(await snapshotSources(scopes, streams, () => {})),
-              products: scopes.map((sc): [string, string] => [sc.id, sc.product]),
               pick,
               overview: params['keyPlan'] !== false,
               offset,

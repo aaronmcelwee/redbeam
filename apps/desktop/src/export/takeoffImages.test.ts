@@ -19,7 +19,6 @@ const box = (x0: number, y0: number, x1: number, y1: number) =>
 /** Two scopes: three rooms of CL03 (one big), one of CL02. */
 const request = async (over: Partial<TakeoffImagesRequest> = {}): Promise<TakeoffImagesRequest> => ({
   scopes: [{ id: 's1', label: 'CL03', color: '#2B6CB0' }, { id: 's2', label: 'CL02', color: '#C05621' }],
-  products: [['s1', 'Panels'], ['s2', 'Baffles']],
   markups: [
     { id: 'a', scopeId: 's1', documentId: 'd1', pageId: 'd1-p0', kind: 'area', rings: box(0.05, 0.05, 0.12, 0.1) },
     { id: 'b', scopeId: 's1', documentId: 'd1', pageId: 'd1-p0', kind: 'area', rings: box(0.3, 0.3, 0.7, 0.7) },
