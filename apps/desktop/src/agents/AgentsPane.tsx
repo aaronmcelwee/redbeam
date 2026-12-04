@@ -168,13 +168,15 @@ export const takeLookIn = (file: string): string | undefined => {
 }
 
 export function AgentsPane({
-  tabs, activeFile, onSelect, onEndSession, onDismissSession, onReopenFile,
+  tabs, activeFile, onSelect, onTakeOver, onEndSession, onDismissSession, onReopenFile,
 }: {
   tabs: readonly AgentTabItem[]
   /** The PDF showing, to mark its row. */
   activeFile: string | null
   /** Show a PDF. With `agentId`, the click was on that session's row: for the PDF already showing, go to the sheet it is on. */
   onSelect: (file: string, agentId?: string) => void
+  /** Make a session's PDF one of the person's own tabs; it keeps working in it as a guest. */
+  onTakeOver?: ((file: string) => void) | undefined
   onEndSession?: ((agentId: string) => void) | undefined
   onDismissSession?: ((agentId: string) => void) | undefined
   onReopenFile?: ((file: string) => void) | undefined
@@ -240,9 +242,19 @@ export function AgentsPane({
                     </button>
                   ))}
                   {files === 0 && <div className="agentcard-none">It has no PDFs open.</div>}
-                  {onEndSession !== undefined && (
+                  {(onEndSession !== undefined || (onTakeOver !== undefined && showing)) && (
                     <div className="agentcard-foot">
-                      <button type="button" className="ghostbtn small" onClick={() => onEndSession(agent.id)}>End this session</button>
+                      {/* Only for the PDF on screen: "this tab" is the one being looked at. */}
+                      {onTakeOver !== undefined && showing && (
+                        <button
+                          type="button" className="ghostbtn small"
+                          title={`Move this PDF into your own tabs. ${agent.name} keeps working in it beside you.`}
+                          onClick={() => { const t = own.find((x) => isShowing(x.file)); if (t !== undefined) onTakeOver(t.file) }}
+                        >Make this tab mine</button>
+                      )}
+                      {onEndSession !== undefined && (
+                        <button type="button" className="ghostbtn small" onClick={() => onEndSession(agent.id)}>End this session</button>
+                      )}
                     </div>
                   )}
                 </>

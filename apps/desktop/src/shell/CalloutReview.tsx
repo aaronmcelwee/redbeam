@@ -42,7 +42,7 @@ export function CalloutReview({ state, sheetLabel, sheetTitle, onToggle, onAll, 
   const ticked = state.candidates.filter((c) => c.checked).length
   const reading = state.phase === 'reading'
   return (
-    <aside className="calloutreview" aria-label="Detail callouts">
+    <aside className="calloutreview" data-sheet-notice="" aria-label="Detail callouts">
       <header className="crhead">
         <Glyph icon={LinkIcon} role="inline" />
         <div className="grow">

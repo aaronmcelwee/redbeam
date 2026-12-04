@@ -1475,7 +1475,32 @@ const STEPS = [
       if (!/Claude · Nokia Canada North Campus takeoff/.test(cursor.text ?? '')) problems.push(`agent-watch: the cursor's label should name the session, reads "${cursor.text}"`)
       if (typeof made.error !== 'string' && cursor.mode !== 'on') problems.push(`agent-watch: the cursor should sit on the point drawn, is ${cursor.mode}`)
     }
-    if (await shown(page).locator('.agentbar', { hasText: 'is operating this PDF' }).count() === 0) problems.push('agent-watch: nothing on the sheet says an agent drives this tab')
+    // Whose tab it is is the tab's dot; no bar of the agent's sits over the drawing (2026-12-04).
+    if (await shown(page).locator('.agentbar, .agentinfobar').count() > 0) problems.push('agent-watch: a bar over the sheet says an agent drives this tab; the tab\'s dot says it')
+    if (await shown(page).locator('.agentcard-foot button', { hasText: 'Make this tab mine' }).count() !== 1) problems.push('agent-watch: the session\'s card should offer "Make this tab mine" for the PDF showing')
+    /*
+     * Aaron, 2026-12-04: "Multiple toasts being covered". A label held at
+     * an edge or docked steps out from under the status toast; none overlap.
+     */
+    const overlap = await page.evaluate(async () => {
+      const ws = document.querySelector('.wshost[data-showing="true"]')
+      const vp = ws?.querySelector('.viewport')
+      if (vp == null) return 'no viewport'
+      const toast = document.createElement('div')
+      toast.className = 'statustoast'
+      toast.setAttribute('data-sheet-notice', '')
+      toast.style.cssText = 'left:0;right:0;transform:none;width:100%;max-width:none;top:0;height:120px;animation:none'
+      vp.appendChild(toast)
+      await new Promise((r) => setTimeout(r, 200))
+      const t = toast.getBoundingClientRect()
+      const hits = [...ws.querySelectorAll('.agentcursor:not([data-mode="on"]) .agentcursor-label')].filter((l) => {
+        const r = l.getBoundingClientRect()
+        return r.top < t.bottom && r.bottom > t.top && r.left < t.right && r.right > t.left
+      }).length
+      toast.remove()
+      return hits === 0 ? null : `${hits} label(s) under it`
+    })
+    if (overlap !== null) problems.push(`agent-watch: a notice over the sheet covers an agent's label: ${overlap}`)
     const hit = await page.evaluate(() => {
       const c = document.querySelector('.wshost[data-showing="true"] .agentcursor-label')
       if (c === null) return null

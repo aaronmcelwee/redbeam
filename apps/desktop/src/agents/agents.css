@@ -78,15 +78,14 @@
 }
 
 /* The agent surfaces' small buttons are the shell's own; only their size is said here. */
-.agentcard-foot .ghostbtn.small, .agentinfobar .primarybtn.small,
-.agentinfobar .ghostbtn.small {
+.agentcard-foot .ghostbtn.small {
   flex: none;
   height: 24px;
   padding: 0 var(--ads-sp-3);
   font-size: var(--rb-caption);
   white-space: nowrap;
 }
-.agentcard-foot .ghostbtn.small, .agentinfobar .ghostbtn.small { border: 1px solid var(--rb-surface-stroke); }
+.agentcard-foot .ghostbtn.small { border: 1px solid var(--rb-surface-stroke); }
 
 /* ---- the start page ---- */
 .agentsonstart {
@@ -144,39 +143,6 @@
 }
 .agentsonstart-open > svg { flex: none; color: var(--agent); }
 .agentsonstart-open:hover { color: var(--rb-ink); }
-
-/* ---- over the sheet ---- */
-.agentbar {
-  position: absolute;
-  top: var(--ads-sp-3);
-  left: 0;
-  right: 0;
-  z-index: 6;
-  width: fit-content;
-  max-width: min(820px, calc(100% - 2 * var(--ads-sp-4)));
-  margin-inline: auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--ads-sp-1);
-  pointer-events: none;
-}
-/* WinUI InfoBar: a stroked card, the mark, the words, the actions. */
-.agentinfobar {
-  display: flex;
-  align-items: center;
-  gap: var(--ads-sp-2);
-  min-height: 40px;
-  padding: var(--ads-sp-1) var(--ads-sp-2) var(--ads-sp-1) var(--ads-sp-3);
-  border: 1px solid var(--rb-surface-stroke);
-  border-radius: var(--ads-radius-s);
-  background: var(--rb-flyout-solid);
-  box-shadow: var(--rb-shadow-flyout);
-  color: var(--rb-ink-2);
-  font-size: var(--rb-caption);
-  pointer-events: auto;
-}
-.agentinfobar-text { flex: 1 1 auto; min-width: 0; }
-.agentinfobar-text > strong { color: var(--rb-ink); font-weight: 600; }
 
 /* ---- cursors on the sheet ---- */
 /* A picture of what agents are doing. It never takes the pointer. */
@@ -404,7 +370,7 @@ button.agentcard-head:focus-visible { outline: 2px solid var(--rb-accent); outli
 .agentfile > svg { flex: none; color: var(--rb-ink-3); }
 .agentfile-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .agentfile-note { flex: none; color: var(--rb-ink-3); }
-.agentcard-foot { display: flex; justify-content: flex-end; margin-top: 4px; }
+.agentcard-foot { display: flex; justify-content: flex-end; gap: var(--ads-sp-1); margin-top: 4px; }
 .agentspane-dismiss { margin-left: auto; border: 0; background: transparent; color: var(--rb-accent-text, var(--rb-accent)); font: inherit; cursor: pointer; }
 .agentspane-dismiss:hover { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .agentcard-twisty, .agentsdock-twisty { transition: none; } }
