@@ -83,6 +83,23 @@ describe('buildTakeoffImages', () => {
   })
 })
 
+describe('scopes and sheets', () => {
+  it('gives a scope that cannot be laid out no picture, and says why', async () => {
+    const out = await buildTakeoffImages(await request({ blocked: [['s2', 'Panel W']] }))
+    expect(out.images.map((i) => i.scope)).toEqual([null, 'CL03', 'CL03', 'CL03'])
+    expect(out.notes.join(' ')).toMatch(/CL02 \(needs Panel W\)/)
+  })
+
+  it('draws a key plan of every sheet with takeoff, the one with the most product first', async () => {
+    const base = await request()
+    const second = { ...base, markups: [...base.markups, { id: 'e', scopeId: 's2', documentId: 'd1', pageId: 'd1-p1', kind: 'area', rings: box(0.1, 0.1, 0.2, 0.2) }],
+      sheets: [...base.sheets, ['d1-p1', { width: 1000, height: 700, feetPerPoint: 1 / 9 }]] as TakeoffImagesRequest['sheets'],
+      labels: [...base.labels, ['d1-p1', 'A1.204']] as TakeoffImagesRequest['labels'] }
+    const out = await buildTakeoffImages({ ...second, pick: 'representative' })
+    expect(out.images.filter((i) => i.kind === 'key-plan').map((i) => i.sheet)).toEqual(['A1.203', 'A1.204'])
+  })
+})
+
 describe('chooseImages', () => {
   it('has nothing to show for no takeoff, not even a key plan', () => {
     expect(chooseImages([], ['s1'], 'representative', true)).toEqual([])

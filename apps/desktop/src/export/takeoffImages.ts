@@ -37,8 +37,10 @@ export type ImagePick = 'all' | 'representative'
 
 export interface TakeoffImagesRequest extends Omit<EstimatePdfRequest, 'estimate' | 'snapshots'> {
   pick: ImagePick
-  /** Start with the key plan. */
+  /** Start with a key plan of each sheet that carries takeoff. */
   overview: boolean
+  /** Scopes that cannot be laid out yet, and why: they have nothing to show a client, so they get no picture. */
+  blocked?: Array<[string, string]>
   /** Where in the whole list this batch starts, from 0. */
   offset: number
   /** How many this batch holds; null for the rest. */
@@ -83,7 +85,7 @@ const HEADER = 44
 const CLOSEST = 27
 const CAPTION = 30
 
-type Entry = { kind: 'key-plan' } | { kind: 'snapshot'; card: SnapshotCard }
+type Entry = { kind: 'key-plan'; cards: SnapshotCard[] } | { kind: 'snapshot'; card: SnapshotCard }
 
 /** How much of its product a picture shows: laid-out takeoff first, then the most of it. */
 function weight(card: SnapshotCard): [number, number, number] {
@@ -97,15 +99,29 @@ const heavier = (a: SnapshotCard, b: SnapshotCard) => {
 }
 
 /**
- * The pictures to make, in order: the key plan (when asked for), then the
- * cards grouped by scope in the export's order, every card or each scope's
- * best one. Pure.
+ * The pictures to make, in order: a key plan of each sheet that carries
+ * takeoff, the sheet with the most laid-out product first (when asked for),
+ * then the cards grouped by scope in the export's order, every card or each
+ * scope's best one. Pure.
  */
 export function chooseImages(
   cards: readonly SnapshotCard[], scopeOrder: readonly string[], pick: ImagePick, overview: boolean,
 ): Entry[] {
   const out: Entry[] = []
-  if (overview && cards.length > 0) out.push({ kind: 'key-plan' })
+  if (overview) {
+    const bySheet = new Map<string, SnapshotCard[]>()
+    for (const c of cards) {
+      const key = `${c.documentId}#${c.pageIndex}`
+      bySheet.set(key, [...(bySheet.get(key) ?? []), c])
+    }
+    // Laid-out product outweighs anything only measured: a sheet of empty
+    // boxes is not where the work is.
+    const sheetWeight = (list: SnapshotCard[]) => list.reduce((n, c) => {
+      const [laidOut, , qty] = weight(c)
+      return n + 1 + qty + laidOut * 1e6
+    }, 0)
+    for (const list of [...bySheet.values()].sort((a, b) => sheetWeight(b) - sheetWeight(a))) out.push({ kind: 'key-plan', cards: list })
+  }
   for (const id of scopeOrder) {
     const mine = cards.filter((c) => c.scopeId === id)
     if (mine.length === 0) continue
@@ -126,17 +142,23 @@ const qtyText = (card: SnapshotCard) => (card.quantity === null ? null : `${fmt(
 export async function buildTakeoffImages(req: TakeoffImagesRequest): Promise<TakeoffImagesResult> {
   // Planned exactly as the package plans them, so a picture shows the same window.
   const { drawings, plan, names, notes } = await prepareSnapshots(req, SNAPSHOT_FRAME)
-  const order = req.scopes.map((s) => s.id)
-  const entries = chooseImages(plan.cards, order, req.pick, req.overview)
+  const blocked = new Map(req.blocked ?? [])
+  const order = req.scopes.map((s) => s.id).filter((id) => !blocked.has(id))
+  const shown = plan.cards.filter((c) => !blocked.has(c.scopeId))
+  const entries = chooseImages(shown, order, req.pick, req.overview)
+  const skipped = req.scopes.filter((s) => blocked.has(s.id))
+  if (skipped.length > 0) {
+    notes.push(`${skipped.length} scope${skipped.length === 1 ? ' is' : 's are'} not laid out yet, so ${skipped.length === 1 ? 'it has' : 'they have'} no picture: ${
+      skipped.map((s) => `${s.label} (needs ${blocked.get(s.id)})`).join('; ')}.`)
+  }
   const start = Math.max(0, Math.floor(req.offset))
   const batch = entries.slice(start, req.limit === null ? undefined : start + Math.max(0, Math.floor(req.limit)))
 
   const doc = await PDFDocument.create()
   doc.setProducer('REDBEAM')
   const scopeOf = new Map(req.scopes.map((s) => [s.id, s]))
-  const subject = req.overview ? keyPlanSubject(plan.cards) : null
   // Only the sheets this batch draws are carried in.
-  const needed = batch.flatMap((e) => (e.kind === 'snapshot' ? [e.card] : subject?.cards ?? []))
+  const needed = batch.flatMap((e) => (e.kind === 'snapshot' ? [e.card] : e.cards))
   const sheets = await embedDrawings(doc, needed, drawings, (id) => names.get(id) ?? id)
 
   // The picture alone, edge to edge: a proposal sets its own titles and
@@ -146,6 +168,7 @@ export async function buildTakeoffImages(req: TakeoffImagesRequest): Promise<Tak
   for (const [i, entry] of batch.entries()) {
     const n = start + i + 1
     if (entry.kind === 'key-plan') {
+      const subject = keyPlanSubject(entry.cards)
       if (subject === null) continue
       const at = fitFrame(subject.aspect)
       const page = doc.addPage([at.w, at.h])

@@ -914,7 +914,7 @@
     },
     {
       "name": "redbeam_takeoff_images",
-      "description": "Export-grade pictures of the takeoff for your own proposal or report, styled like the estimate PDF's snapshots: the drawing dimmed grey, the installed product bold in its scope's colour, offcuts faded, trim on the edge. Picture only: no title or caption on the image (the answer gives scope, area, sheet, quantity and a caption as data). No package is made. pick all (every area, and runs/counts grouped) or representative (one per scope: the one showing most product). keyPlan (default true) starts with a key plan of the set. With `folder`, every image is written there as a file (named in order); without it, images come back inline, 4 a call by default. `total`, `next` and `offset` page through a big set. The person's view never moves.",
+      "description": "Export-grade pictures of the takeoff for your own proposal or report, styled like the estimate PDF's snapshots: the drawing dimmed grey, the installed product bold in its scope's colour, offcuts faded, trim on the edge. Picture only: no title or caption on the image (the answer gives scope, area, sheet, quantity and a caption as data). No package is made. pick all (every area, and runs/counts grouped) or representative (one per scope: the one showing most product). keyPlan (default true) starts with a key plan of each sheet with takeoff. A scope not laid out yet gets no picture (`notes` says why). With `folder`, every image is written there as a file (named in order); without it, images come back inline, 4 a call by default. `total`, `next` and `offset` page through a big set. The person's view never moves.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -928,7 +928,7 @@
           },
           "keyPlan": {
             "type": "boolean",
-            "description": "Start with a key plan of where the work is. Default true."
+            "description": "Start with a key plan of each sheet with takeoff. Default true."
           },
           "scopes": {
             "type": "array",
@@ -951,7 +951,7 @@
           },
           "width": {
             "type": "integer",
-            "description": "Pixels across the widest image. Default 1600."
+            "description": "Pixels across a full-width image (default 1600); narrower pictures keep the same sharpness."
           },
           "offset": {
             "type": "integer",
@@ -4176,7 +4176,7 @@
           },
           "keyPlan": {
             "type": "boolean",
-            "description": "Start with a key plan of where the work is. Default true."
+            "description": "Start with a key plan of each sheet with takeoff. Default true."
           },
           "scopes": {
             "type": "array",

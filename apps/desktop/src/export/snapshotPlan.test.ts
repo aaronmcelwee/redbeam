@@ -150,3 +150,24 @@ describe('scaleBarFeet', () => {
     expect(scaleBarFeet(18)).toBe(4) // 1/4": 72 points
   })
 })
+
+describe('a custom pattern', () => {
+  it('is drawn from its shapes: members as runs, panels as pieces, hardware left out', () => {
+    const fpp = 1 / 9
+    const ring = rect(10, 10, 20, 10, fpp)
+    const pt = (x: number, y: number) => ({ x: x / fpp, y: y / fpp })
+    const shapes = [
+      { pageId: 'd1-p0', layer: 'mains', layerIndex: 0, kind: 'segment' as const, points: [pt(10, 15), pt(30, 15)], cut: false, width: 2 },
+      { pageId: 'd1-p0', layer: 'tiles', layerIndex: 1, kind: 'polygon' as const, points: [pt(12, 12), pt(14, 12), pt(14, 14), pt(12, 14)], cut: false },
+      { pageId: 'd1-p0', layer: 'clips', layerIndex: 2, kind: 'point' as const, points: [pt(20, 15)], cut: false },
+      // On another sheet, or outside the area: not this picture's.
+      { pageId: 'd1-p1', layer: 'mains', layerIndex: 0, kind: 'segment' as const, points: [pt(10, 15), pt(30, 15)], cut: false },
+      { pageId: 'd1-p0', layer: 'tiles', layerIndex: 1, kind: 'polygon' as const, points: [pt(60, 60), pt(62, 60), pt(62, 62), pt(60, 62)], cut: false },
+    ]
+    const { cards } = plan([area('a', 'd1-p0', ring)], [{ scopeId: 's1', cells: [], runs: [], shapes }], { 'd1-p0': fpp })
+    expect(cards).toHaveLength(1)
+    expect(cards[0]!.bands).toHaveLength(1)
+    expect(cards[0]!.bands[0]!.width).toBe(2)
+    expect(cards[0]!.pieces).toHaveLength(1)
+  })
+})

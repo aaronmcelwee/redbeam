@@ -8577,6 +8577,10 @@ export default function Workspace({
           try {
             built = await takeoffImagesInWorker(async () => ({
               ...(await snapshotSources(scopes, streams, () => {})),
+              // A scope that cannot be laid out yet has nothing to show a client.
+              blocked: piecesRef.current
+                .filter((p) => scopes.some((sc) => sc.id === p.scope.id) && p.result.blockers.length > 0)
+                .map((p): [string, string] => [p.scope.id, p.result.blockers.join('; ')]),
               pick,
               overview: params['keyPlan'] !== false,
               offset,
@@ -11480,6 +11484,7 @@ export default function Workspace({
             ...(p.result.componentWidthFeet !== undefined ? { componentWidthFeet: p.result.componentWidthFeet } : {}),
             ...(p.factoryCut !== undefined ? { factoryCut: { cells: p.factoryCut.cells, pieces: p.factoryCut.pieces } } : {}),
             ...(trim !== null ? { trimLengthFeet: trim } : {}),
+            ...(p.result.shapes !== undefined ? { shapes: p.result.shapes } : {}),
           }
         }),
       sheets: pageIds.map((pageId): [string, { width: number; height: number; feetPerPoint: number | null; regions: ScaleRegion[] }] => {
