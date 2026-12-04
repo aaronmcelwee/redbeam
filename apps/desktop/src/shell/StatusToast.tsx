@@ -31,7 +31,7 @@ export function StatusToast({ text, at }: { text: string; at: number }) {
 
   if (shownAt === 0 || shownAt !== at) return null
   return (
-    <div className={`statustoast ${tone}`} role="status" aria-live="polite">
+    <div className={`statustoast ${tone}`} data-sheet-notice="" role="status" aria-live="polite">
       {tone === 'problem' && <Glyph icon={TriangleAlert} role="row" />}
       <span className="selectable">{text}</span>
     </div>

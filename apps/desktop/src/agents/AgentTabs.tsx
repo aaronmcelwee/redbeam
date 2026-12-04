@@ -12,8 +12,7 @@
  * The sessions were first pills in the tab strip. On a real title bar they
  * truncated to nothing ("It's all very truncated and unusable"), so they are
  * listed in the bottom of the right sidebar instead (AgentsPane.tsx). What
- * stays here besides the shared pieces: the card on the start page, and the
- * InfoBar over the sheet of an agent's PDF.
+ * stays here besides the shared pieces: the card on the start page.
  *
  * A session that needs a PDF the person already has open does not get a
  * second tab of it: it works in theirs as a guest, and their tab carries a
@@ -165,46 +164,12 @@ export function AgentsOnStart({
   )
 }
 
-// ------------------------------------------------------------ on the sheet --
-
-/**
- * Over the sheet of an agent's own PDF while the person looks in on it, as a
- * WinUI InfoBar: "Claude · Nokia takeoff is operating this PDF. The view
- * follows it." with the way to take the tab.
- *
- * What a session asks the person is NOT shown here. It was, on whichever tab
- * they were in, and on the SLS four such bars stacked over the drawing Aaron
- * was working on (2026-11-24). His rule is that nothing an agent does opens
- * over his work, so a question lives on the session's card in the Agents
- * list and is answered there when he chooses to look.
+/*
+ * There is no bar over the sheet of an agent's PDF. One said "<session> is
+ * operating this PDF. The view follows it." long after the view stopped
+ * following anything (each session has its own view since 0.3.107), and it
+ * sat at the top of the drawing on top of the status toast and the agent's
+ * own cursor label (Aaron, 2026-12-04: "Multiple toasts being covered").
+ * Whose tab it is is the dot on the tab; what the session is doing is its
+ * cursor; "Make this tab mine" is on the session's card in the Agents list.
  */
-export function AgentBar({
-  file, owner, onTakeOver,
-}: {
-  file: string
-  /** The agent that drives this tab, if one does. */
-  owner: string | undefined
-  onTakeOver?: (file: string) => void
-}) {
-  const agents = useAgents()
-  const driver = owner === undefined ? undefined : agents.find((a) => a.id === owner)
-  if (driver === undefined) return null
-  return (
-    <div className="agentbar">
-      {driver !== undefined && (
-        <div className="agentinfobar" role="status" style={tint(driver)}>
-          <span className="agentdot" aria-hidden="true" data-state={driver.state} />
-          <span className="agentinfobar-text">
-            <strong>{driver.name}</strong>
-            {driver.state === 'gone' ? ' worked in this PDF and has finished.'
-              : driver.state === 'waiting' ? ' is operating this PDF and is waiting for you. Answer it in its chat.'
-                : ' is operating this PDF. The view follows it.'}
-          </span>
-          {onTakeOver !== undefined && (
-            <button type="button" className="ghostbtn small" onClick={() => onTakeOver(file)}>Make this tab mine</button>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}

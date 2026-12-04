@@ -200,7 +200,7 @@ import { directionRegions } from './search/directions.js'
 import { compareHatches, hatchSignature, legendRows } from './search/hatch.js'
 import { keepingFocus } from './agents/focusGuard.js'
 import { AgentCursors, type AgentCursorsHandle } from './agents/AgentCursors.js'
-import { AgentBar, type AgentTabItem, tabMarks, useAgents } from './agents/AgentTabs.js'
+import { type AgentTabItem, tabMarks, useAgents } from './agents/AgentTabs.js'
 import { AgentsDock, AgentSummary, askLookIn, peekMarks, showAgentsDock, takeLookIn } from './agents/AgentsPane.js'
 import { samePath } from './lightTabs.js'
 import { SettingsPanel } from './settings/SettingsPanel.js'
@@ -14127,6 +14127,7 @@ export default function Workspace({
         if (agentId !== undefined) askLookIn(file, agentId)
         lightTabs.onSelect(file)
       }}
+      onTakeOver={lightTabs.onTakeOver}
       onEndSession={lightTabs.onEndSession}
       onDismissSession={lightTabs.onDismissSession}
       onReopenFile={lightTabs.onReopenFile}
@@ -14529,14 +14530,6 @@ export default function Workspace({
             />
           )
         })()}
-
-        {light && quickView !== undefined && lightTabs !== undefined && (
-          <AgentBar
-            file={quickView.file}
-            owner={lightTabs.list.find((t) => t.file === quickView.file)?.owner}
-            {...(lightTabs.onTakeOver !== undefined ? { onTakeOver: lightTabs.onTakeOver } : {})}
-          />
-        )}
 
         {annotMenu !== null && (
           <>

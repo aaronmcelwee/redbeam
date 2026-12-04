@@ -31,7 +31,7 @@ export function TitleBlockPicker({
 }: TitleBlockPickerProps) {
   const shown = (t: string | null, drawn: string) => (t === null ? 'Not drawn yet' : t === '' ? `No text in the ${drawn} box` : t)
   return (
-    <div className="tbpick" role="dialog" aria-modal="false" aria-labelledby="tbpick-title">
+    <div className="tbpick" data-sheet-notice="" role="dialog" aria-modal="false" aria-labelledby="tbpick-title">
       <h2 id="tbpick-title">Name sheets from the title block</h2>
       <p className="tbpick-step">
         {step === 'number'

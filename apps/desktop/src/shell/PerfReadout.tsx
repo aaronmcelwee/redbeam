@@ -35,7 +35,7 @@ export function PerfReadout({ registry }: { registry: PerfRegistry }) {
   const tone = frame !== undefined && frame.stats.window > 0 ? verdict(frame.stats) : 'idle'
 
   return (
-    <div className="perfreadout">
+    <div className="perfreadout" data-sheet-notice="">
       <button
         className={`perfchip ${tone}`}
         aria-expanded={open}

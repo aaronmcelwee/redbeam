@@ -40,9 +40,36 @@ export function cursorsFor(agents: readonly Agent[], file: string, page: number,
   })
 }
 
-/** Docked labels start below the bar that says whose PDF this is, and stack by their own height. */
-export const DOCK_TOP = 64
+/** Docked labels start at the top left of the sheet, and stack by their own height. */
+export const DOCK_TOP = 12
 export const DOCK_STEP = 50
+
+/** A box in the layer's own pixels. */
+export interface Box { left: number; top: number; right: number; bottom: number }
+
+/**
+ * How far down a label held at an edge or docked has to move to clear the
+ * notices over the sheet (the status toast, the title-block card, the
+ * callout review): below every one it would overlap, and below what that
+ * move runs it into. Zero when it is clear.
+ *
+ * Aaron, 2026-12-04, a label pinned to the top edge under the toast and a
+ * bar: "Multiple toasts being covered". Notices and labels never overlap.
+ */
+export function clearOfNotices(label: Box, notices: readonly Box[], gap = 8): number {
+  let dy = 0
+  for (let moved = true; moved;) {
+    moved = false
+    for (const n of notices) {
+      const hit = label.left < n.right && label.right > n.left && label.top + dy < n.bottom && label.bottom + dy > n.top
+      if (hit) { dy = n.bottom + gap - label.top; moved = true }
+    }
+  }
+  return dy
+}
+
+/** What over the sheet a label must not cover: marked `data-sheet-notice` in the viewport. */
+const NOTICE = '[data-sheet-notice]'
 
 /**
  * Where a cursor goes, in the layer's own pixels. On the point when it is in
@@ -62,6 +89,19 @@ export function cursorSpot(
     y: Math.min(Math.max(at.y, pad), size.height - pad),
     mode: 'edge',
   }
+}
+
+function noticeBoxes(layer: HTMLElement): Box[] {
+  const viewport = layer.closest('.viewport')
+  if (viewport === null) return []
+  const origin = layer.getBoundingClientRect()
+  const out: Box[] = []
+  for (const n of viewport.querySelectorAll<HTMLElement>(NOTICE)) {
+    const r = n.getBoundingClientRect()
+    if (r.width === 0 || r.height === 0) continue
+    out.push({ left: r.left - origin.left, top: r.top - origin.top, right: r.right - origin.left, bottom: r.bottom - origin.top })
+  }
+  return out
 }
 
 export const AgentCursors = forwardRef<AgentCursorsHandle, {
@@ -101,8 +141,28 @@ export const AgentCursors = forwardRef<AgentCursorsHandle, {
       el.style.setProperty('--shift', `${!flip && over > 0 && spot.mode === 'on' ? Math.round(over) : 0}px`)
       el.dataset['up'] = spot.y > size.height - 56 ? 'true' : 'false'
       el.style.transform = `translate(${Math.round(spot.x)}px, ${Math.round(spot.y)}px)`
+      // A label on its point marks the point; one held at an edge or docked steps out from under a notice.
+      if (spot.mode !== 'on') {
+        const notices = noticeBoxes(layer)
+        const label = el.lastElementChild as HTMLElement | null
+        if (notices.length > 0 && label !== null) {
+          // From offsets, not the screen: mid-glide the screen box is somewhere along the way.
+          const left = spot.x + label.offsetLeft, top = spot.y + label.offsetTop
+          const dy = clearOfNotices({ left, top, right: left + label.offsetWidth, bottom: top + label.offsetHeight }, notices)
+          if (dy > 0) el.style.transform = `translate(${Math.round(spot.x)}px, ${Math.round(spot.y + dy)}px)`
+        }
+      }
     }
   }, [place])
+
+  // A notice came or went over the sheet: labels move out from under it, or back.
+  useEffect(() => {
+    const viewport = layerRef.current?.closest('.viewport')
+    if (viewport == null) return
+    const seen = new MutationObserver(() => position(false))
+    seen.observe(viewport, { childList: true })
+    return () => seen.disconnect()
+  }, [position])
 
   useImperativeHandle(ref, () => ({ sync: () => position(false) }), [position])
   // The roster changed: an agent acted somewhere new, so its cursor travels there.
