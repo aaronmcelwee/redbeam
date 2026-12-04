@@ -93,10 +93,10 @@ import { pageStepForKey, steppedPage, toolForKey } from './shell/sheetKeys.js'
 import type { SheetScope } from './shell/sheets.js'
 import { StatusToast } from './shell/StatusToast.js'
 import { PerfReadout } from './shell/PerfReadout.js'
-import { buildSheetIndex, isOrdinalLabel, mergeSheetLabels, sheetFromText } from './shell/sheets.js'
+import { buildSheetIndex, isOrdinalLabel, mergeSheetLabels, sheetFromText, sheetNamesSettled } from './shell/sheets.js'
 import type { FoundTitleBlock } from './shell/findTitleBlock.js'
 import { SheetNamer } from './shell/sheetNamer.js'
-import type { SheetIndexShape, SheetOutlineNode } from './shell/sheets.js'
+import type { SheetIndexShape, SheetNamesProgress, SheetOutlineNode } from './shell/sheets.js'
 import {
   EstimatesPanel, type EstimateFile, type EstimateListItem, type PanelWarning, type ScopeMarkup, type ScopeStanding,
   type ScopePage,
@@ -988,7 +988,9 @@ export default function Workspace({
     outline: SheetOutlineNode[]
     labels: Array<string | null>
     shape: SheetIndexShape
-  }>({ outline: [], labels: [], shape: 'none' })
+    /** The document this was read from; null until one has been. */
+    forDoc?: string | null
+  }>({ outline: [], labels: [], shape: 'none', forDoc: null })
   const [workspaceTab, setWorkspaceTab] = useState<'chat' | 'estimates'>('estimates')
   const [prefs, setPrefs] = useState(() => settings.all())
   /*
@@ -2181,10 +2183,10 @@ export default function Workspace({
    */
   const [derivedLabels, setDerivedLabels] = useState<Array<string | null>>([])
   /** How far the sheet sweep has read, for list_sheets: a stall shows instead of hiding. */
-  const [sweepRead, setSweepRead] = useState<{ read: number; of: number; restarts: number }>({ read: 0, of: 0, restarts: 0 })
+  const [sweepRead, setSweepRead] = useState<{ read: number; of: number; restarts: number; doc?: string }>({ read: 0, of: 0, restarts: 0 })
   useEffect(() => {
     setDerivedLabels([])
-    setSweepRead((s) => ({ read: 0, of: pageCount, restarts: s.restarts + 1 }))
+    setSweepRead((s) => ({ read: 0, of: pageCount, restarts: s.restarts + 1, doc: docIdRef.current }))
     const v = viewerRef.current
     const db = dbRef.current
     if (!v || !db || pageCount === 0) return
@@ -2292,10 +2294,13 @@ export default function Workspace({
     }
   }, [])
   const loadTitleMetaRef = useRef(loadTitleMeta); loadTitleMetaRef.current = loadTitleMeta
+  /** The document whose title-block boxes and set names have been read, for sheetNamesSettled. */
+  const [titleMetaFor, setTitleMetaFor] = useState<string | null>(null)
   useEffect(() => {
     setTitleRegions(null)
     setSheetOverrides(new Map())
-    void loadTitleMeta()
+    const forDoc = activeDocId
+    void loadTitleMeta().finally(() => setTitleMetaFor(forDoc))
   }, [activeDocId, loadTitleMeta])
 
   useEffect(() => {
@@ -3359,11 +3364,12 @@ export default function Workspace({
     const v = viewerRef.current
     if (!v || pageCount === 0) return
     let cancelled = false
+    const forDoc = activeDocId
     void v.requestIndex().then((ix) => {
       if (cancelled) return
-      setDocIndex({ outline: ix.outline, labels: [...ix.labels], shape: ix.shape })
+      setDocIndex({ outline: ix.outline, labels: [...ix.labels], shape: ix.shape, forDoc })
     }).catch(() => {
-      if (!cancelled) setDocIndex({ outline: [], labels: [], shape: 'none' })
+      if (!cancelled) setDocIndex({ outline: [], labels: [], shape: 'none', forDoc })
     })
     return () => { cancelled = true }
   }, [activeDocId, pageCount])
@@ -8572,6 +8578,9 @@ export default function Workspace({
           const limit = Number.isFinite(Number(params['limit'])) && Number(params['limit']) > 0
             ? Math.floor(Number(params['limit'])) : folder === null ? 4 : null
           if (folder !== null && projectBridge.writeExport === undefined) return { error: 'this build cannot write files' }
+          // The sheet names come back as data: wait for them to be read (a call right after an open).
+          const inRound = new Set(scopes.map((sc) => sc.id))
+          const namesNote = await waitForSheetNames([...new Set(takeoffFor(projectMarkups, inRound).map((m) => m.pageId))])
           const streams: RangedDrawing[] = []
           let built: TakeoffImagesResult
           try {
@@ -8612,7 +8621,7 @@ export default function Workspace({
             offset,
             images,
             ...(next !== null ? { next, more: `${built.total - next} more: call again with offset ${next}` } : {}),
-            ...(built.notes.length > 0 ? { notes: built.notes } : {}),
+            ...(built.notes.length > 0 || namesNote !== null ? { notes: [...built.notes, ...(namesNote === null ? [] : [namesNote])] } : {}),
           }
         }
         case 'export': {
@@ -11388,6 +11397,50 @@ export default function Workspace({
     return `${name} p${index + 1}`
   }, [documents, sheetLabelFor])
 
+  /*
+   * Where the open document's sheet names have got to, read fresh after an
+   * await. They are read in the background after a file opens (its outline
+   * and page labels, its title blocks, a sweep of every sheet), so a call
+   * that lands right after the open could name a sheet "Page 37"
+   * (takeoff_images, 2026-12-04). waitForSheetNames waits for them.
+   */
+  const sheetNamesRef = useRef({ labelFor: sheetLabelForPageId, progress: null as unknown as SheetNamesProgress })
+  sheetNamesRef.current = {
+    labelFor: sheetLabelForPageId,
+    progress: {
+      doc: activeDocId,
+      pageCount,
+      indexed: docIndex.forDoc === activeDocId,
+      titleMeta: titleMetaFor === activeDocId,
+      titleBusy: titleRegions !== null && !titleReadDone,
+      swept: sweepRead.doc === docIdRef.current && sweepRead.of === pageCount ? sweepRead.read : 0,
+    },
+  }
+  /**
+   * Resolves once the names of `pageIds` are as good as they will get: every
+   * one named, or every source read. Never a deadline (no arbitrary caps), but
+   * reading that stops moving for STALL_MS is not waited on: it says so.
+   */
+  const waitForSheetNames = useCallback(async (pageIds: readonly string[]): Promise<string | null> => {
+    const STALL_MS = 15_000
+    let last = ''
+    let moved = performance.now()
+    for (;;) {
+      const { labelFor, progress } = sheetNamesRef.current
+      const mine = pageIds
+        .filter((id) => id.replace(/-p\d+$/, '') === (progress.doc ?? ''))
+        .map((id) => ({ page: pageIndexOfId(id), label: labelFor(id) }))
+        .filter((x): x is { page: number; label: string } => x.page !== null)
+      if (sheetNamesSettled(progress, mine)) return null
+      const now = JSON.stringify(progress)
+      if (now !== last) { last = now; moved = performance.now() }
+      if (performance.now() - moved > STALL_MS) {
+        return `sheet names are still being read (${progress.swept} of ${progress.pageCount} sheets), so some may read "Page N"; ask again shortly`
+      }
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  }, [])
+
   /**
    * Build the export model for a round, from what the workspace already knows.
    *
@@ -11496,11 +11549,12 @@ export default function Workspace({
           regions: projectRegions.get(pageId) ?? [],
         }]
       }),
-      labels: pageIds.map((pageId): [string, string] => [pageId, sheetLabelForPageId(pageId)]),
+      // Read now, not from when the call came in: the names may have arrived since.
+      labels: pageIds.map((pageId): [string, string] => [pageId, sheetNamesRef.current.labelFor(pageId)]),
       drawings,
       notes: [],
     }
-  }, [projectPath, documents, projectMarkups, projectPageBoxes, projectCalibrations, projectRegions, sheetLabelForPageId])
+  }, [projectPath, documents, projectMarkups, projectPageBoxes, projectCalibrations, projectRegions])
 
   /**
    * Render the branded PDF for an edited draft and hand it to the downloader.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildSheetIndex, filterSheets, splitSheetTitle, sheetFromText, sheetDots, SHEET_DOT_CAP, mergeSheetLabels,
+  buildSheetIndex, filterSheets, splitSheetTitle, sheetFromText, sheetDots, SHEET_DOT_CAP, mergeSheetLabels, sheetNamesSettled,
   type SheetIndexInput, type SheetOutlineNode,
 } from './sheets.js'
 
@@ -441,5 +441,22 @@ describe('a number every sheet shares is not a sheet number (issue #193)', () =>
   it('a page label every page shares gives way to what the sheets read', () => {
     expect(mergeSheetLabels(['700 BAY', '700 BAY', '700 BAY'], ['ID-201', 'ID-202', null], 3)).toEqual(['ID-201', 'ID-202', '700 BAY'])
     expect(mergeSheetLabels(['A-1', 'A-2'], ['X', 'Y'], 2)).toEqual(['A-1', 'A-2'])
+  })
+})
+
+describe('sheetNamesSettled', () => {
+  const done = { doc: 'd1', pageCount: 40, indexed: true, titleMeta: true, titleBusy: false, swept: 40 }
+  it('waits for the file\'s own labels and title blocks before anything', () => {
+    expect(sheetNamesSettled({ ...done, indexed: false }, [{ page: 36, label: 'A1.203' }])).toBe(false)
+    expect(sheetNamesSettled({ ...done, titleMeta: false }, [{ page: 36, label: 'A1.203' }])).toBe(false)
+    expect(sheetNamesSettled({ ...done, titleBusy: true }, [{ page: 36, label: 'A1.203' }])).toBe(false)
+  })
+  it('waits on a sheet still called "Page N" until the sweep has read every sheet', () => {
+    expect(sheetNamesSettled({ ...done, swept: 12 }, [{ page: 36, label: 'Page 37' }])).toBe(false)
+    expect(sheetNamesSettled({ ...done, swept: 12 }, [{ page: 36, label: 'A1.203' }])).toBe(true)
+    expect(sheetNamesSettled(done, [{ page: 36, label: 'Page 37' }])).toBe(true)
+  })
+  it('has nothing to wait for with no sheets', () => {
+    expect(sheetNamesSettled({ ...done, indexed: false, pageCount: 0 }, [])).toBe(true)
   })
 })

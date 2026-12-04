@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.156 — 2026-12-04
+
+### Sheet names in an AI app's takeoff pictures
+
+- **Takeoff pictures name the right sheet even straight after a file opens.** An AI app asking for takeoff pictures just after opening a file could be told a picture was on "Page 37" instead of its sheet number. It now waits for the sheet names to be read first.
+
 ## 0.3.155 — 2026-12-04
 
 ### Takeoff pictures for an AI app's own proposal
