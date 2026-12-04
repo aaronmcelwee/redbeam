@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.155 — 2026-12-04
+
+### Takeoff pictures for an AI app's own proposal
+
+- **AI apps can take pictures of the takeoff without making the estimate package.** Claude or ChatGPT can now ask REDBEAM for the takeoff as images to put in a proposal of their own: the same look as the estimate PDF's snapshots (the drawing dimmed grey, the installed product bold in the scope's colour, offcuts faded, trim on the edge), one area to an image, with nothing written on it, since a proposal has its own titles and captions. It can ask for every area or one per scope, with a key plan of each sheet first, and have them written to a folder or sent back a few at a time. Nothing on your screen moves while it works.
+- **Open-cell and other custom patterns show their members in the estimate PDF's snapshots.** They were drawn as a flat wash of the scope's colour.
+
 ## 0.3.154 — 2026-12-04
 
 ### AI sessions
