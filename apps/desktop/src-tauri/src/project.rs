@@ -1630,7 +1630,7 @@ pub async fn write_export_file(request: tauri::ipc::Request<'_>) -> Result<Strin
     Ok(path.to_string_lossy().into_owned())
 }
 
-const EXPORT_EXTENSIONS: [&str; 10] = ["pdf", "csv", "tsv", "html", "htm", "json", "txt", "md", "xml", "png"];
+const EXPORT_EXTENSIONS: [&str; 12] = ["pdf", "csv", "tsv", "html", "htm", "json", "txt", "md", "xml", "png", "jpg", "jpeg"];
 
 /// Make the folders on an export's path that are not there yet (issue #194):
 /// a copy may be asked for in a new folder anywhere, not only beside the PDF.

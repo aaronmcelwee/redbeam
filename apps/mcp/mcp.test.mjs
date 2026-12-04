@@ -255,7 +255,8 @@ test('the listed tools are lean: no catch-all, short shared inputs, and a size t
   // 131 KB from 0.3.145: stored primitives (save/list/describe_primitive) after 0.3.141's suggest_skill_improvement.
   // 133 KB from 0.3.147: bulk delete (delete_markups, delete_scope), so clearing a file is one call, not 748.
   // 134 KB from 0.3.148: sort_bluebeam_markups (accept_imported retired), a whole Bluebeam takeoff into scopes in one call.
-  assert.ok(bytes < 134_000, `tools/list is ${bytes} bytes`)
+  // 136 KB from 0.3.155: takeoff_images, export-grade pictures of the takeoff for an agent's own proposal.
+  assert.ok(bytes < 136_000, `tools/list is ${bytes} bytes`)
 })
 
 test('a batch fills in values from earlier answers', async () => {
@@ -281,4 +282,14 @@ test('a batch needs a session and refuses to nest', async () => {
   assert.match(summary.results[0].error, /cannot run inside a batch/)
   assert.equal(out.structuredContent, undefined)
   assert.equal(out.isError, true)
+})
+
+test('takeoff images come back as image blocks, the answer naming each by its block', async () => {
+  const { splitPictures } = await import('./index.mjs')
+  const answer = { total: 2, images: [{ n: 1, caption: 'Key plan', dataUrl: 'data:image/png;base64,AAA' }, { n: 2, caption: 'CL03', dataUrl: 'data:image/jpeg;base64,BBB' }] }
+  const split = splitPictures(answer)
+  assert.deepEqual(split.blocks, [{ type: 'image', data: 'AAA', mimeType: 'image/png' }, { type: 'image', data: 'BBB', mimeType: 'image/jpeg' }])
+  assert.deepEqual(split.result.images, [{ n: 1, caption: 'Key plan', image: 1 }, { n: 2, caption: 'CL03', image: 2 }])
+  // Written to a folder: paths only, nothing to split.
+  assert.equal(splitPictures({ images: [{ n: 1, path: 'C:\\x\\01 Key plan.png' }] }), null)
 })

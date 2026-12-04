@@ -639,6 +639,35 @@ fn image_of(name: &str, result: &Value) -> Option<String> {
     Some(url.split_once(',').map(|(_, d)| d).unwrap_or(url).to_string())
 }
 
+/// The pictures in a takeoff_images answer, as image blocks, and the answer
+/// with each data URL replaced by its block's number (counted from `first`).
+/// Mirrors apps/mcp/index.mjs splitPictures.
+fn split_pictures(result: &Value, first: usize) -> Option<(Value, Vec<Value>)> {
+    let list = result.get("images")?.as_array()?;
+    if !list.iter().any(|im| im.get("dataUrl").and_then(Value::as_str).is_some()) {
+        return None;
+    }
+    let mut blocks: Vec<Value> = Vec::new();
+    let images: Vec<Value> = list
+        .iter()
+        .map(|im| {
+            let Some(url) = im.get("dataUrl").and_then(Value::as_str) else { return im.clone() };
+            let mime = url.strip_prefix("data:").and_then(|r| r.split(';').next()).filter(|m| !m.is_empty()).unwrap_or("image/png");
+            let data = url.split_once(',').map(|(_, d)| d).unwrap_or(url);
+            blocks.push(json!({ "type": "image", "data": data, "mimeType": mime }));
+            let mut rest = im.clone();
+            if let Some(o) = rest.as_object_mut() {
+                o.remove("dataUrl");
+                o.insert("image".into(), json!(first + blocks.len()));
+            }
+            rest
+        })
+        .collect();
+    let mut out = result.clone();
+    out["images"] = Value::Array(images);
+    Some((out, blocks))
+}
+
 /// Several calls in one round trip (tools.json `lean.batch`). Mirrors apps/mcp/index.mjs callBatch.
 fn call_batch(spec: &Spec, args: &Value, agent: &Value, alive: &dyn Fn()) -> Result<Value, String> {
     let calls = args.get("calls").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -664,6 +693,9 @@ fn call_batch(spec: &Spec, args: &Value, agent: &Value, alive: &dyn Fn()) -> Res
                 if let Some(data) = image_of(tool, &result) {
                     images.push(json!({ "type": "image", "data": data, "mimeType": "image/png" }));
                     results.push(json!({ "call": i, "tool": tool, "ok": true, "result": { "image": images.len() } }));
+                } else if let Some((shown, blocks)) = split_pictures(&result, images.len()) {
+                    images.extend(blocks);
+                    results.push(json!({ "call": i, "tool": tool, "ok": true, "result": shown }));
                 } else {
                     results.push(json!({ "call": i, "tool": tool, "ok": true, "result": result }));
                 }
@@ -725,6 +757,12 @@ fn call_tool(spec: &Spec, name: &str, args: &Value, alive: &dyn Fn()) -> Result<
     // A screenshot goes back as an image, not a 2 MB data URL in text.
     if let Some(data) = image_of(name, &result) {
         return Ok(json!({ "content": [{ "type": "image", "data": data, "mimeType": "image/png" }] }));
+    }
+    // Takeoff images: what they are as text, then the pictures. No structuredContent: it would hide them.
+    if let Some((shown, blocks)) = split_pictures(&result, 0) {
+        let mut content = vec![json!({ "type": "text", "text": as_text(&shown) })];
+        content.extend(blocks);
+        return Ok(json!({ "content": content }));
     }
     let text = as_text(&result);
     let structured = if result.is_object() { result } else { json!({ "value": result }) };
@@ -851,6 +889,18 @@ pub fn serve_stdio() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn takeoff_images_come_back_as_image_blocks() {
+        let answer = json!({ "total": 2, "images": [
+            { "n": 1, "dataUrl": "data:image/png;base64,AAA" },
+            { "n": 2, "dataUrl": "data:image/jpeg;base64,BBB" },
+        ] });
+        let (shown, blocks) = split_pictures(&answer, 3).unwrap();
+        assert_eq!(blocks[1], json!({ "type": "image", "data": "BBB", "mimeType": "image/jpeg" }));
+        assert_eq!(shown["images"][0], json!({ "n": 1, "image": 4 }));
+        assert!(split_pictures(&json!({ "images": [{ "n": 1, "path": "C:\\x.png" }] }), 0).is_none());
+    }
 
     #[test]
     fn every_agent_is_handed_the_takeoff_skill() {

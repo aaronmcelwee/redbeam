@@ -137,7 +137,8 @@
     "redbeam_describe_primitive": "invoke_ui_action",
     "redbeam_delete_markups": "invoke_ui_action",
     "redbeam_delete_scope": "invoke_ui_action",
-    "redbeam_sort_bluebeam_markups": "invoke_ui_action"
+    "redbeam_sort_bluebeam_markups": "invoke_ui_action",
+    "redbeam_takeoff_images": "invoke_ui_action"
   },
   "actionOf": {
     "redbeam_get_bom": "get_bom",
@@ -224,7 +225,8 @@
     "redbeam_describe_primitive": "describe_primitive",
     "redbeam_delete_markups": "delete_markups",
     "redbeam_delete_scope": "delete_scope",
-    "redbeam_sort_bluebeam_markups": "sort_bluebeam_markups"
+    "redbeam_sort_bluebeam_markups": "sort_bluebeam_markups",
+    "redbeam_takeoff_images": "takeoff_images"
   },
   "tools": [
     {
@@ -904,6 +906,74 @@
         "required": [
           "what"
         ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
+      "name": "redbeam_takeoff_images",
+      "description": "Export-grade pictures of the takeoff for your own proposal or report, styled like the estimate PDF's snapshots: the drawing dimmed grey, the installed product bold in its scope's colour, offcuts faded, trim on the edge, a key and a caption with quantity and scale bar. No package is made. pick all (every area, and runs/counts grouped) or representative (one per scope: the one showing most product). keyPlan (default true) starts with a key plan of the set. With `folder`, every image is written there as a file (named in order); without it, images come back inline, 4 a call by default. `total`, `next` and `offset` page through a big set. Each image has a ready caption. The person's view never moves.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pick": {
+            "type": "string",
+            "enum": [
+              "representative",
+              "all"
+            ],
+            "description": "representative (default): one per scope. all: every picture."
+          },
+          "keyPlan": {
+            "type": "boolean",
+            "description": "Start with a key plan of where the work is. Default true."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only these scopes (ids or names). Default: every scope in the estimate."
+          },
+          "folder": {
+            "type": "string",
+            "description": "Absolute folder to write the images to (made if missing). Without it they come back inline."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "jpeg"
+            ],
+            "description": "Default png; jpeg is smaller."
+          },
+          "width": {
+            "type": "integer",
+            "description": "Pixels across the widest image. Default 1600."
+          },
+          "offset": {
+            "type": "integer",
+            "description": "Start at this image (from 0); pass `next` from the last answer."
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Images in this call. Default 4 inline, all with folder."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Replace image files already in the folder."
+          },
+          "estimateId": {
+            "type": "string",
+            "description": "Which round. Defaults to the open one."
+          },
+          "file": {
+            "type": "string",
+            "description": "Optional on every call: the PDF this call is about, as a full path, file name or document id. REDBEAM keeps several PDFs open at once and the call goes to this one, whichever the person is looking at. Leave it out and the call goes to the PDF you opened or named last, so name it whenever you work in more than one. Every result names the file it acted on."
+          }
+        }
       },
       "annotations": {
         "readOnlyHint": false,
@@ -3298,7 +3368,7 @@
     },
     {
       "name": "redbeam_invoke_ui_action",
-      "description": "Drive the app the way a person would. Reporting and reading the app: report_problem (send a bug report, which becomes a GitHub issue), suggest_skill_improvement (an idea for a precon skill, reviewed before it changes anything), whats_new (release notes). Bluebeam markups: sort_bluebeam_markups (group them and bring each group into a scope, one step), convert_annotations (another app's areas, lines and counts on a sheet into takeoff). Custom patterns (beta): preview_pattern, save_pattern, clear_pattern_preview, list_patterns, use_pattern. Navigation and reads: set_tool, set_active_scope, go_to_page, set_layout_preview, open_panel, get_scale_presets, get_bom, export. Reading the sheets: list_sheets (sheet number and title per page, and where each came from), set_title_blocks (name every sheet from a number box and a title box on the title block), rename_sheets (name pages yourself), find_text (where text is, with boxes), get_words (every word on a page with its box), zoom_to_region (frame and mark a box in the window), set_markup_visibility (hide the PDF's own markups and/or REDBEAM's for a clean look; nothing is written). Measuring without drawing: measure (distance or area between points at the sheet's scale), get_lines (the drawing's own line segments in a box). Working on a copy: save_copy (a copy of the open PDF beside it, the original untouched; withoutEmbeddedMarkups leaves other apps' markups out). Setting a product up: describe_product (every input a product needs: key, unit key, units, default). Patterns: set_pattern_origin, set_pattern_direction, get_pattern. Reading the drawing: trace_area (the closed outline around a point), detect_pattern (spacing, member length, runs and rows of a drawn pattern), detect_grid (module, rows, columns and first crossing of a drawn panel or tile grid), detect_directions (a field split into regions by the direction its members run, as polygons with angles), match_hatch (which legend mark a hatch belongs to), read_scale (scales the sheets state, and a check against a written dimension), track_addenda (sheets replaced by a later issue, and scopes on them). Writing many: create_markups (one call, one undo step). Output: get_piece_list (runs, cut lengths, stock use, parts), get_history (who changed what and when; kept in the PDF). Takeoff writes: create_markup, delete_markup, set_calibration, reassign_markup, set_scope_direction. Setting a takeoff up: create_scope, update_scope, duplicate_scope, archive_scope, set_page_scale, begin_scale_region, set_region_scale, cancel_scale_region, delete_scale_region. Saving an answer now (the app also saves each scope by itself once a change settles): commit_scope. Everything goes through the same handlers a click uses, so writes land on the undo stack with an origin of `agent` and are broadcast to other windows — a takeoff change is never invisible to the person who owns it. THE EXCEPTIONS, by name: set_title_blocks and rename_sheets are not undone (call them again to change a name); commit_scope is a RECORD rather than an edit and is superseded rather than undone; set_page_scale, begin_scale_region/set_region_scale and delete_scale_region are project setup that the undo stack has never covered, for the buttons either — so a scale written over a range CANNOT be taken back, and overwriting one nobody asked you to change silently re-measures every markup on those sheets. Read the existing scale first. Saving and undo: save (write the takeoff into the PDF now and say how it went), undo, redo. Settings: get_settings, set_setting. Editing: update_markup (reshape or move), duplicate_markups, select_markups, create_dimension, rotate_pages. Other PDFs: import_scopes. The PDF's own content: list_annotations, list_links, list_bookmarks. Tabs: close_tab. Lists: list_markups, list_scopes. Every action here also has a tool of its own named redbeam_<action>, with only its own inputs; prefer those.",
+      "description": "Drive the app the way a person would. Reporting and reading the app: report_problem (send a bug report, which becomes a GitHub issue), suggest_skill_improvement (an idea for a precon skill, reviewed before it changes anything), whats_new (release notes). Bluebeam markups: sort_bluebeam_markups (group them and bring each group into a scope, one step), convert_annotations (another app's areas, lines and counts on a sheet into takeoff). Custom patterns (beta): preview_pattern, save_pattern, clear_pattern_preview, list_patterns, use_pattern. Navigation and reads: set_tool, set_active_scope, go_to_page, set_layout_preview, open_panel, get_scale_presets, get_bom, export. Reading the sheets: list_sheets (sheet number and title per page, and where each came from), set_title_blocks (name every sheet from a number box and a title box on the title block), rename_sheets (name pages yourself), find_text (where text is, with boxes), get_words (every word on a page with its box), zoom_to_region (frame and mark a box in the window), set_markup_visibility (hide the PDF's own markups and/or REDBEAM's for a clean look; nothing is written). Measuring without drawing: measure (distance or area between points at the sheet's scale), get_lines (the drawing's own line segments in a box). Working on a copy: save_copy (a copy of the open PDF beside it, the original untouched; withoutEmbeddedMarkups leaves other apps' markups out). Setting a product up: describe_product (every input a product needs: key, unit key, units, default). Patterns: set_pattern_origin, set_pattern_direction, get_pattern. Reading the drawing: trace_area (the closed outline around a point), detect_pattern (spacing, member length, runs and rows of a drawn pattern), detect_grid (module, rows, columns and first crossing of a drawn panel or tile grid), detect_directions (a field split into regions by the direction its members run, as polygons with angles), match_hatch (which legend mark a hatch belongs to), read_scale (scales the sheets state, and a check against a written dimension), track_addenda (sheets replaced by a later issue, and scopes on them). Writing many: create_markups (one call, one undo step). Output: get_piece_list (runs, cut lengths, stock use, parts), get_history (who changed what and when; kept in the PDF), takeoff_images (export-grade pictures of the takeoff for a proposal). Takeoff writes: create_markup, delete_markup, set_calibration, reassign_markup, set_scope_direction. Setting a takeoff up: create_scope, update_scope, duplicate_scope, archive_scope, set_page_scale, begin_scale_region, set_region_scale, cancel_scale_region, delete_scale_region. Saving an answer now (the app also saves each scope by itself once a change settles): commit_scope. Everything goes through the same handlers a click uses, so writes land on the undo stack with an origin of `agent` and are broadcast to other windows — a takeoff change is never invisible to the person who owns it. THE EXCEPTIONS, by name: set_title_blocks and rename_sheets are not undone (call them again to change a name); commit_scope is a RECORD rather than an edit and is superseded rather than undone; set_page_scale, begin_scale_region/set_region_scale and delete_scale_region are project setup that the undo stack has never covered, for the buttons either — so a scale written over a range CANNOT be taken back, and overwriting one nobody asked you to change silently re-measures every markup on those sheets. Read the existing scale first. Saving and undo: save (write the takeoff into the PDF now and say how it went), undo, redo. Settings: get_settings, set_setting. Editing: update_markup (reshape or move), duplicate_markups, select_markups, create_dimension, rotate_pages. Other PDFs: import_scopes. The PDF's own content: list_annotations, list_links, list_bookmarks. Tabs: close_tab. Lists: list_markups, list_scopes. Every action here also has a tool of its own named redbeam_<action>, with only its own inputs; prefer those.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3389,7 +3459,8 @@
               "create_note",
               "save_primitive",
               "list_primitives",
-              "describe_primitive"
+              "describe_primitive",
+              "takeoff_images"
             ]
           },
           "tool": {
@@ -4094,6 +4165,37 @@
           "into": {
             "type": "object",
             "description": "For sort_bluebeam_markups: {groupKey: scopeId | \"new:Name\" | \"pending\" | \"keep\"}."
+          },
+          "pick": {
+            "type": "string",
+            "enum": [
+              "representative",
+              "all"
+            ],
+            "description": "representative (default): one per scope. all: every picture."
+          },
+          "keyPlan": {
+            "type": "boolean",
+            "description": "Start with a key plan of where the work is. Default true."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Only these scopes (ids or names). Default: every scope in the estimate."
+          },
+          "folder": {
+            "type": "string",
+            "description": "Absolute folder to write the images to (made if missing). Without it they come back inline."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "jpeg"
+            ],
+            "description": "Default png; jpeg is smaller."
           }
         },
         "required": [

@@ -16,7 +16,7 @@ import { renderEstimatePdf } from './estimatePdf.js'
 import { displayedSize } from './sheetForms.js'
 import { SNAPSHOT_FRAME, SNAPSHOT_MIN } from './snapshotPages.js'
 import {
-  pageIndexOf, planSnapshots, type PlanMarkup, type PlanPieces, type PlanScope, type PlanSheet,
+  pageIndexOf, planSnapshots, type SnapshotPlan, type PlanMarkup, type PlanPieces, type PlanScope, type PlanSheet,
 } from './snapshotPlan.js'
 
 export interface EstimateDrawing {
@@ -61,6 +61,28 @@ export async function buildEstimatePdf(req: EstimatePdfRequest): Promise<Uint8Ar
     return renderEstimatePdf({ estimate: req.estimate, notes: req.notes })
   }
 
+  const { drawings, plan, names, notes } = await prepareSnapshots(req, SNAPSHOT_FRAME)
+  return renderEstimatePdf({
+    estimate: req.estimate,
+    snapshots: { cards: plan.cards, baseLabel: plan.base?.label ?? null, detailLabel: plan.detail?.label ?? null },
+    drawings,
+    documentName: (id) => names.get(id) ?? id,
+    notes,
+  })
+}
+
+/** The drawings opened and the pictures planned: what the package and an agent's images both draw from. */
+export interface PreparedSnapshots {
+  drawings: Map<string, PDFDocument>
+  plan: SnapshotPlan
+  names: Map<string, string>
+  notes: string[]
+}
+
+/** Open the drawings, turned as the window shows them, and plan a picture per takeoff area at `frame`. */
+export async function prepareSnapshots(
+  req: Omit<EstimatePdfRequest, 'estimate' | 'snapshots'>, frame: { width: number; height: number },
+): Promise<PreparedSnapshots> {
   // The drawings, parsed, turned the way the window shows them.
   const drawings = new Map<string, PDFDocument>()
   for (const d of req.drawings) {
@@ -104,7 +126,7 @@ export async function buildEstimatePdf(req: EstimatePdfRequest): Promise<Uint8Ar
     },
     sheetLabelFor: (pageId) => labels.get(pageId) ?? pageId,
     documentOrder: (documentId) => docOrder.get(documentId) ?? docOrder.size,
-    frame: SNAPSHOT_FRAME,
+    frame,
     minPicture: SNAPSHOT_MIN,
   })
 
@@ -116,13 +138,7 @@ export async function buildEstimatePdf(req: EstimatePdfRequest): Promise<Uint8Ar
     const sheetNames = pages.map((pageId) => labels.get(pageId) ?? pageId)
     notes.push(`${names.get(documentId) ?? documentId}: ${sheetNames.length === 1 ? sheetNames[0] : `${sheetNames.length} sheets (${sheetNames.join(', ')})`} could not be read, so ${sheetNames.length === 1 ? 'its' : 'their'} takeoff has no snapshot.`)
   }
-  return renderEstimatePdf({
-    estimate: req.estimate,
-    snapshots: { cards: plan.cards, baseLabel: plan.base?.label ?? null, detailLabel: plan.detail?.label ?? null },
-    drawings,
-    documentName: (id) => names.get(id) ?? id,
-    notes,
-  })
+  return { drawings, plan, names, notes }
 }
 
 function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
