@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.154 — 2026-12-04
+
+### AI sessions
+
+- **Nothing stacks over the drawing any more.** When an AI app worked in a PDF of its own, a dark bar at the top of the sheet said it was "operating this PDF" and that "the view follows it", and it sat on top of other messages and the agent's own label. The view has not followed an agent for a while: your view is yours, and the agent works in its own. The bar is gone. The dot on the tab says whose PDF it is, the agent's cursor says what it is doing, and **Make this tab mine** is now on the session's card in the Agents list.
+- **An agent's label steps out from under messages.** A label held at the edge of the sheet, or waiting in the corner, now moves below the status message, the title-block card or the callout list instead of hiding under them.
+
 ## 0.3.153 — 2026-12-04
 
 ### Scale regions

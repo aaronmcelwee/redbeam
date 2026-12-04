@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { cursorsFor, cursorSpot, CURSOR_LINGER_MS } from './AgentCursors.js'
+import { clearOfNotices, cursorsFor, cursorSpot, CURSOR_LINGER_MS } from './AgentCursors.js'
 import { agentGroups, agentStatus, endedLine, finishedSessions, tabMarks } from './AgentTabs.js'
 import { AGENT_COLORS, type Agent } from './roster.js'
 
@@ -39,6 +39,23 @@ describe('agent cursors', () => {
     expect(cursorSpot(null, size, 0)).toMatchObject({ mode: 'docked' })
     // Several docked labels stack rather than cover one another.
     expect(cursorSpot(null, size, 2).y).toBeGreaterThan(cursorSpot(null, size, 1).y)
+  })
+  /*
+   * Aaron, 2026-12-04: a label held at the top edge sat under the status
+   * toast and the bar over the sheet, "Multiple toasts being covered".
+   */
+  it('moves a label out from under the notices over the sheet', () => {
+    const toast = { left: 300, top: 12, right: 700, bottom: 60 }
+    const card = { left: 16, top: 12, right: 416, bottom: 200 }
+    // Clear of every notice: stays put.
+    expect(clearOfNotices({ left: 750, top: 10, right: 900, bottom: 50 }, [toast])).toBe(0)
+    // Under the toast: just below it.
+    expect(clearOfNotices({ left: 500, top: 10, right: 650, bottom: 50 }, [toast])).toBe(58)
+    // Below the toast it lands on the card: below that too.
+    const label = { left: 380, top: 10, right: 520, bottom: 50 }
+    const dy = clearOfNotices(label, [toast, card])
+    expect(label.top + dy).toBeGreaterThanOrEqual(card.bottom)
+    expect(clearOfNotices({ ...label, top: label.top + dy, bottom: label.bottom + dy }, [toast, card])).toBe(0)
   })
 })
 
@@ -99,6 +116,13 @@ describe('agents and the keyboard', () => {
     const app = read('../App.tsx')
     expect(app).toMatch(/className="wshost"[^>]*data-showing=/)
     expect(app).toMatch(/\{ inert: '' \}/)
+  })
+  it('puts no bar of its own over the drawing, and marks every notice the labels keep clear of', () => {
+    expect(read('../Workspace.tsx')).not.toMatch(/<AgentBar|agentinfobar/)
+    expect(read('./AgentTabs.tsx')).not.toMatch(/'[^'\n]*The view follows it/)
+    for (const f of ['../shell/StatusToast.tsx', '../shell/TitleBlockPicker.tsx', '../shell/CalloutReview.tsx', '../shell/PerfReadout.tsx']) {
+      expect(read(f)).toMatch(/data-sheet-notice=""/)
+    }
   })
   it('runs an agent\'s action in the PDF showing with the keyboard held', () => {
     const ws = read('../Workspace.tsx')
