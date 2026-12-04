@@ -257,7 +257,7 @@ async function callBridge(name, inputs, session, onAlive) {
  * with each data URL replaced by the number of its block: base64 in a
  * transcript is unreadable and expensive.
  */
-export function splitPictures(result) {
+function splitPictures(result) {
   if (!Array.isArray(result?.images) || !result.images.some((im) => typeof im?.dataUrl === 'string')) return null
   const blocks = []
   const images = result.images.map((im) => {
@@ -486,6 +486,6 @@ function startServer() {
   process.stderr.write(`REDBEAM MCP server ready. Discovery: ${DISCOVERY_FILE}\n`)
 }
 
-export { bridgeCall, callTool, tools, toolsWithAgent, resolveRefs, leanSchema, identity, startSession, sessionOf, guide, SKILL, SKILL_URI, skillHandout, METHOD_OF, ACTION_OF, startServer }
+export { bridgeCall, callTool, tools, toolsWithAgent, resolveRefs, splitPictures, leanSchema, identity, startSession, sessionOf, guide, SKILL, SKILL_URI, skillHandout, METHOD_OF, ACTION_OF, startServer }
 
 if (import.meta.url === `file://${process.argv[1]}`.replace(/\\/g, '/')) startServer()
