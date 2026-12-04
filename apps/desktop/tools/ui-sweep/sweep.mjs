@@ -1884,6 +1884,61 @@ const STEPS = [
    * file's menu, each behind one confirm and back with one Ctrl+Z. Agents
    * get the same in one call.
    */
+  /*
+   * Scale regions stay on the sheet through pan and zoom (Aaron, 2026-12-04).
+   * The region painter added the scroll offset where the viewer subtracts it,
+   * so the dashed box and its label slid against the drawing on every move.
+   * Each view: the label's solid fill must sit on the overlay exactly where
+   * the region's top-left corner of the SHEET is.
+   */
+  ['region-anchor', async (page) => {
+    const problems = []
+    await page.goto(view(FILE))
+    await page.locator('.sheetrow, [data-page]').first().waitFor({ timeout: 20000 })
+    await page.waitForTimeout(1500)
+    const act = (name, params) => page.evaluate(([a, b]) => window.__sweepAgent(null, 'invoke_ui_action', { action: a, ...b }), [name, params ?? {}])
+    await act('go_to_page', { page: 0 })
+    await act('begin_scale_region', { rect: { x0: 0.3, y0: 0.35, x1: 0.7, y1: 0.65 } })
+    const set = await act('set_region_scale', { feetPerPoint: 1 / 72, label: 'Anchor' })
+    if (set.error !== undefined) return [`region-anchor: could not set a region: ${JSON.stringify(set).slice(0, 140)}`]
+    const stage = await page.locator('.stage').boundingBox()
+    const check = async (what) => {
+      await page.waitForTimeout(400)
+      const hit = await page.evaluate(() => {
+        const rb = window.__redbeam
+        const v = rb.view(), w = rb.page.width, h = rb.page.height
+        const sx = 0.3 * w * v.zoom - v.ox, sy = 0.35 * h * v.zoom - v.oy
+        const c = document.querySelector('.stage canvas:not(.rb-raster)')
+        const r = c.getBoundingClientRect()
+        const k = c.width / r.width
+        // Inside the label's solid fill, just in from the corner.
+        const px = c.getContext('2d').getImageData(Math.round((sx + 4) * k), Math.round((sy + 8) * k), 1, 1).data
+        return { sx, sy, w: r.width, h: r.height, px: [...px] }
+      })
+      if (hit.sx < 0 || hit.sy < 0 || hit.sx > hit.w - 20 || hit.sy > hit.h - 20) { problems.push(`region-anchor: after ${what} the region's corner is off screen, so nothing was checked`); return }
+      const [r, g, b, a] = hit.px
+      if (!(a > 60 && r > g + 60 && r > b + 60)) problems.push(`region-anchor: after ${what} the region's label is not on its corner of the sheet (${Math.round(hit.sx)}, ${Math.round(hit.sy)}) px ${hit.px.join(',')}`)
+    }
+    await check('opening')
+    await page.mouse.move(stage.x + stage.width * 0.6, stage.y + stage.height * 0.6)
+    await page.keyboard.down('Control')
+    await page.mouse.wheel(0, -120)
+    await page.keyboard.up('Control')
+    await check('zooming in')
+    await page.screenshot({ path: join(out, `${shotPrefix}region-anchor-zoomed.png`) })
+    await page.mouse.wheel(0, 60)
+    await check('scrolling down')
+    await page.mouse.wheel(-40, 0)
+    await check('scrolling across')
+    await page.screenshot({ path: join(out, `${shotPrefix}region-anchor-panned.png`) })
+    await page.keyboard.down('Control')
+    await page.mouse.wheel(0, 120)
+    await page.keyboard.up('Control')
+    await check('zooming out')
+    const regions = (await page.evaluate(() => window.__sweepAgent(null, 'get_ui_state', {}))).scaleRegions ?? []
+    for (const reg of regions) await act('delete_scale_region', { id: reg.id })
+    return problems
+  }],
   ['bulk-delete', async (page) => {
     const problems = []
     await page.goto(view(FILE))

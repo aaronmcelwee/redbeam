@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.153 — 2026-12-04
+
+### Scale regions
+
+- **Scale regions stay put on the drawing.** The dashed box and label of a scale region slid the opposite way to the sheet whenever you panned or zoomed, so it looked like it covered the wrong part of the drawing. Only the picture was off: the region saved in the PDF, and the scale used for every measurement inside it, were always in the right place. The box now moves with the sheet.
+
 ## 0.3.152 — 2026-12-03
 
 ### Takeoff guide for AI apps

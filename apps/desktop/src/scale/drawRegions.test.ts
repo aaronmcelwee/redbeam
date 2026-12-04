@@ -8,6 +8,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { drawScaleRegions } from './drawRegions.js'
+import { normalizedToScreen } from '../draw.js'
 import type { ScaleRegion } from '@redbeam/domain'
 
 const region = (
@@ -84,9 +85,29 @@ describe('drawScaleRegions', () => {
     expect(calls.texts[0]).toMatch(/^Detail 3 · /)
   })
 
-  it('follows the viewport', () => {
+  it('follows the viewport the way the drawing does', () => {
+    // The viewer puts page point p at p * zoom - offset. A region added the
+    // offset instead, so it slid against the drawing on every pan.
     const { ctx, calls } = fakeCtx()
     drawScaleRegions(ctx, [region('a', [0, 0, 0.5, 0.5], 0.25)], { ox: 30, oy: 40, zoom: 2 }, opts)
-    expect(calls.strokes[0]).toEqual([30, 40, 1000, 1000])
+    expect(calls.strokes[0]).toEqual([-30, -40, 1000, 1000])
+  })
+
+  it('stays on the same spot of the sheet through any pan and zoom', () => {
+    const r = region('a', [0.12, 0.34, 0.56, 0.78], 0.25)
+    for (const v of [
+      { ox: 0, oy: 0, zoom: 1 }, { ox: -250, oy: 80, zoom: 0.35 },
+      { ox: 1200, oy: -40, zoom: 3.5 }, { ox: 17.5, oy: 990, zoom: 8 },
+    ]) {
+      const { ctx, calls } = fakeCtx()
+      drawScaleRegions(ctx, [r], v, opts)
+      const a = normalizedToScreen(0.12, 0.34, v, 1000, 1000)
+      const b = normalizedToScreen(0.56, 0.78, v, 1000, 1000)
+      const [x, y, w, h] = calls.strokes[0]!
+      expect(x).toBeCloseTo(a.x)
+      expect(y).toBeCloseTo(a.y)
+      expect(w).toBeCloseTo(b.x - a.x)
+      expect(h).toBeCloseTo(b.y - a.y)
+    }
   })
 })
