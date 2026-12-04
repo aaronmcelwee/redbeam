@@ -12,6 +12,7 @@
  */
 import type { ScaleRegion } from '@redbeam/domain'
 import { scaleLabel } from '@redbeam/domain'
+import { normalizedToScreen } from '../draw.js'
 
 export interface RegionView {
   ox: number
@@ -28,14 +29,19 @@ export interface DrawRegionOptions {
 
 const DASH = [7, 5]
 
-/** Normalized to screen, matching the overlay's transform. */
+/**
+ * Normalized to screen: the same transform as draw.ts normalizedToScreen.
+ *
+ * This kept its own copy, and the copy ADDED the scroll offset where the
+ * viewer subtracts it, so a region slid the opposite way to the drawing on
+ * every pan and zoom (Aaron, 2026-12-04: "moves around a lot when i pan and
+ * zoom"). The stored rect was right all along; only the picture was off.
+ * One function now, so the two cannot disagree again.
+ */
 function toScreen(
   p: { x: number, y: number }, view: RegionView, pageWidth: number, pageHeight: number,
 ): { x: number, y: number } {
-  return {
-    x: p.x * pageWidth * view.zoom + view.ox,
-    y: p.y * pageHeight * view.zoom + view.oy,
-  }
+  return normalizedToScreen(p.x, p.y, view, pageWidth, pageHeight)
 }
 
 export function drawScaleRegions(

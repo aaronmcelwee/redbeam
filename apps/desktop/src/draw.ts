@@ -79,7 +79,7 @@ export function screenToNormalized(
 export function normalizedToScreen(
   nx: number,
   ny: number,
-  view: Viewport,
+  view: Pick<Viewport, 'ox' | 'oy' | 'zoom'>,
   pageW: number,
   pageH: number,
 ): { x: number; y: number } {
