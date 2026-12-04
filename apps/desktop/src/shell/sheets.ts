@@ -449,3 +449,30 @@ export function mergeSheetLabels(
   }
   return out
 }
+
+/** How far the open document's sheet names have been read (Workspace). */
+export interface SheetNamesProgress {
+  doc: string | null
+  pageCount: number
+  /** Its own outline and page labels have been read. */
+  indexed: boolean
+  /** Its title-block boxes and the names set by hand have been read. */
+  titleMeta: boolean
+  /** Names are being read in its title-block boxes. */
+  titleBusy: boolean
+  /** How many sheets the sweep has read their names off. */
+  swept: number
+}
+
+/**
+ * Whether these sheets' names are as good as they will get: every source
+ * that could name them read, or each already named by one. A sheet still
+ * called "Page N" is waited on until the sweep that could name it has passed.
+ */
+export function sheetNamesSettled(
+  p: SheetNamesProgress, sheets: ReadonlyArray<{ page: number; label: string }>,
+): boolean {
+  if (sheets.length === 0) return true
+  if (p.pageCount === 0 || !p.indexed || !p.titleMeta || p.titleBusy) return false
+  return sheets.every((s) => s.label !== `Page ${s.page + 1}` || p.swept >= p.pageCount)
+}
