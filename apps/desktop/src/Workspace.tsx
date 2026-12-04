@@ -165,7 +165,9 @@ import { renderEstimatePdf } from './export/estimatePdf.js'
 import { saveFile, saveOutcomeText } from './export/saveFile.js'
 import { pageIndexOf as pageIndexOfId } from './export/snapshotPlan.js'
 import { takeoffFor } from './export/estimatePackage.js'
-import { estimatePdfInWorker } from './export/estimatePdfInWorker.js'
+import { estimatePdfInWorker, takeoffImagesInWorker } from './export/estimatePdfInWorker.js'
+import type { TakeoffImagesResult } from './export/takeoffImages.js'
+import { base64, imageFileName, joinPath, rasterizeTakeoffImages } from './export/takeoffImageFiles.js'
 import { indexProject, type IndexProgress } from './search/indexer.js'
 import { findInPageText, foldDashes, pageForSheet, wordsOnPage, type TextMatch } from './search/findText.js'
 import type { PageText } from '@redbeam/viewer'
@@ -8546,6 +8548,73 @@ export default function Workspace({
          * multi-megabyte binary in a JSON reply. It lands in the user's
          * downloads, and this reports only whether it was written.
          */
+        /*
+         * Export-grade pictures of the takeoff for an agent's own proposal
+         * (Aaron, 2026-12-04): the estimate package's snapshots, one to an
+         * image, without the package. Every image, or one per scope; written
+         * to a folder, or sent back in pages. Nothing on screen moves.
+         */
+        case 'takeoff_images': {
+          const id = String(params['estimateId'] ?? openEstimateIdRef.current ?? '')
+          const draft = await buildExportFor(id)
+          if (draft === null) return { error: `no such estimate: ${id || '(none open)'}` }
+          const wanted = Array.isArray(params['scopes']) ? (params['scopes'] as unknown[]).map(String) : []
+          const scopes = wanted.length === 0
+            ? draft.scopes
+            : draft.scopes.filter((sc) => wanted.some((w) => w === sc.id || w.toLowerCase() === sc.label.toLowerCase()))
+          if (scopes.length === 0) return { error: `none of these scopes is in the estimate: ${wanted.join(', ')}. redbeam_list_scopes names them.` }
+          const pick = params['pick'] === 'all' ? 'all' as const : 'representative' as const
+          const folder = typeof params['folder'] === 'string' && params['folder'].trim() !== '' ? params['folder'].trim() : null
+          const format = params['format'] === 'jpeg' ? 'jpeg' as const : 'png' as const
+          const width = Number.isFinite(Number(params['width'])) && Number(params['width']) >= 100 ? Math.round(Number(params['width'])) : 1600
+          const offset = Number.isFinite(Number(params['offset'])) ? Math.max(0, Math.floor(Number(params['offset']))) : 0
+          // Sent back, a few at a time: they are big. Written, all of them.
+          const limit = Number.isFinite(Number(params['limit'])) && Number(params['limit']) > 0
+            ? Math.floor(Number(params['limit'])) : folder === null ? 4 : null
+          if (folder !== null && projectBridge.writeExport === undefined) return { error: 'this build cannot write files' }
+          const streams: RangedDrawing[] = []
+          let built: TakeoffImagesResult
+          try {
+            built = await takeoffImagesInWorker(async () => ({
+              ...(await snapshotSources(scopes, streams, () => {})),
+              // A scope that cannot be laid out yet has nothing to show a client.
+              blocked: piecesRef.current
+                .filter((p) => scopes.some((sc) => sc.id === p.scope.id) && p.result.blockers.length > 0)
+                .map((p): [string, string] => [p.scope.id, p.result.blockers.join('; ')]),
+              pick,
+              overview: params['keyPlan'] !== false,
+              offset,
+              limit,
+            }))
+          } finally {
+            for (const big of streams) big.release()
+          }
+          const pictures = await rasterizeTakeoffImages(built, width, format)
+          const images: Array<Record<string, unknown>> = []
+          for (const pic of pictures) {
+            const { bytes, ...about } = pic
+            const entry: Record<string, unknown> = { ...about, bytes: bytes.length }
+            if (folder !== null) {
+              try {
+                entry['path'] = await projectBridge.writeExport!(joinPath(folder, imageFileName(pic, built.total, format)), bytes, params['overwrite'] === true)
+              } catch (err) {
+                return { error: `${err instanceof Error ? err.message : String(err)} (image ${pic.n}; ${images.length} written before it)`, written: images }
+              }
+            } else {
+              entry['dataUrl'] = `data:image/${format};base64,${base64(bytes)}`
+            }
+            images.push(entry)
+          }
+          const next = offset + built.images.length < built.total ? offset + built.images.length : null
+          return {
+            pick,
+            total: built.total,
+            offset,
+            images,
+            ...(next !== null ? { next, more: `${built.total - next} more: call again with offset ${next}` } : {}),
+            ...(built.notes.length > 0 ? { notes: built.notes } : {}),
+          }
+        }
         case 'export': {
           const what = String(params['what'] ?? '')
           /*
@@ -11357,6 +11426,83 @@ export default function Workspace({
   }, [buildExportFor])
 
   /**
+   * What a picture of the takeoff is drawn from, for these scopes: their
+   * takeoff, piece layouts and sheets as the window measured them, and the
+   * bytes of each drawing with takeoff on it, read from disk here. Shared by
+   * the estimate PDF and an agent's takeoff images. A big drawing is read by
+   * range, and pushed on `streams` for the caller to release when done.
+   */
+  const snapshotSources = useCallback(async (
+    scopes: ReadonlyArray<{ id: string; label: string; color: string }>,
+    streams: RangedDrawing[],
+    onProgress: (text: string) => void,
+  ) => {
+    const inRound = new Set(scopes.map((sc) => sc.id))
+    const markups = takeoffFor(projectMarkups, inRound)
+    const pageIds = [...new Set(markups.map((m) => m.pageId))]
+    const used = new Set(markups.map((m) => m.documentId))
+    onProgress('Reading the drawings…')
+    const drawings = []
+    for (const d of documents) {
+      if (!used.has(d.id)) continue
+      let bytes: Uint8Array | null = null
+      let ranged: { url: string, size: number } | undefined
+      try {
+        const big = await openRanged(projectBridge, projectPath, d.relativePath)
+        if (big !== null) {
+          streams.push(big)
+          ranged = { url: big.url, size: big.size }
+        } else {
+          bytes = await projectBridge.readDocument(projectPath, d.relativePath)
+        }
+      } catch (err) {
+        console.warn(`[estimate] could not read ${d.relativePath}:`, err)
+      }
+      drawings.push({
+        documentId: d.id,
+        name: d.displayName || d.relativePath,
+        bytes,
+        ...(ranged === undefined ? {} : { ranged }),
+        rotations: [...(pageRotationsRef.current.get(d.id) ?? new Map<number, number>())],
+      })
+    }
+    onProgress('Drawing the snapshots…')
+    return {
+      scopes: scopes.map((sc) => ({ id: sc.id, label: sc.label, color: sc.color })),
+      markups: markups.map((m) => ({ id: m.id, scopeId: m.scopeId, documentId: m.documentId, pageId: m.pageId, kind: m.kind, rings: m.rings })),
+      pieces: piecesRef.current
+        .filter((p) => inRound.has(p.scope.id))
+        .map((p) => {
+          // Trim is drawn only where the takeoff counted it.
+          const trim = p.result.quantities.some((q) => q.itemKey === 'perimeter_trim' && q.quantity > 0)
+            ? perimeterTrimLengthFeet(p.scope.specifications)
+            : null
+          return {
+            scopeId: p.scope.id,
+            cells: p.result.cells,
+            runs: p.result.runs,
+            ...(p.result.componentWidthFeet !== undefined ? { componentWidthFeet: p.result.componentWidthFeet } : {}),
+            ...(p.factoryCut !== undefined ? { factoryCut: { cells: p.factoryCut.cells, pieces: p.factoryCut.pieces } } : {}),
+            ...(trim !== null ? { trimLengthFeet: trim } : {}),
+            ...(p.result.shapes !== undefined ? { shapes: p.result.shapes } : {}),
+          }
+        }),
+      sheets: pageIds.map((pageId): [string, { width: number; height: number; feetPerPoint: number | null; regions: ScaleRegion[] }] => {
+        const box = projectPageBoxes.get(pageId)
+        return [pageId, {
+          width: box?.width ?? 0,
+          height: box?.height ?? 0,
+          feetPerPoint: projectCalibrations.get(pageId) ?? null,
+          regions: projectRegions.get(pageId) ?? [],
+        }]
+      }),
+      labels: pageIds.map((pageId): [string, string] => [pageId, sheetLabelForPageId(pageId)]),
+      drawings,
+      notes: [],
+    }
+  }, [projectPath, documents, projectMarkups, projectPageBoxes, projectCalibrations, projectRegions, sheetLabelForPageId])
+
+  /**
    * Render the branded PDF for an edited draft and hand it to the downloader.
    * Resolves to a problem to show, or null when the file was written.
    *
@@ -11371,74 +11517,14 @@ export default function Workspace({
     target?: { path: string; overwrite: boolean },
   ): Promise<{ problem: string | null; said: string }> => {
     try {
-      const inRound = new Set(draft.scopes.map((sc) => sc.id))
-      const markups = takeoffFor(projectMarkups, inRound)
-      const pageIds = [...new Set(markups.map((m) => m.pageId))]
-      const used = new Set(markups.map((m) => m.documentId))
       // Big drawings are read by range while the PDF is built, and closed after.
       const streams: RangedDrawing[] = []
-      const make = async () => {
-        onProgress('Reading the drawings…')
-        const drawings = []
-        for (const d of documents) {
-          if (!used.has(d.id)) continue
-          let bytes: Uint8Array | null = null
-          let ranged: { url: string, size: number } | undefined
-          try {
-            const big = await openRanged(projectBridge, projectPath, d.relativePath)
-            if (big !== null) {
-              streams.push(big)
-              ranged = { url: big.url, size: big.size }
-            } else {
-              bytes = await projectBridge.readDocument(projectPath, d.relativePath)
-            }
-          } catch (err) {
-            console.warn(`[estimate] could not read ${d.relativePath}:`, err)
-          }
-          drawings.push({
-            documentId: d.id,
-            name: d.displayName || d.relativePath,
-            bytes,
-            ...(ranged === undefined ? {} : { ranged }),
-            rotations: [...(pageRotationsRef.current.get(d.id) ?? new Map<number, number>())],
-          })
-        }
-        onProgress('Drawing the snapshots…')
-        return {
-          estimate: draft,
-          snapshots: markups.length > 0,
-          scopes: draft.scopes.map((sc) => ({ id: sc.id, label: sc.label, color: sc.color })),
-          markups: markups.map((m) => ({ id: m.id, scopeId: m.scopeId, documentId: m.documentId, pageId: m.pageId, kind: m.kind, rings: m.rings })),
-          pieces: piecesRef.current
-            .filter((p) => inRound.has(p.scope.id))
-            .map((p) => {
-              // Trim is drawn only where the takeoff counted it.
-              const trim = p.result.quantities.some((q) => q.itemKey === 'perimeter_trim' && q.quantity > 0)
-                ? perimeterTrimLengthFeet(p.scope.specifications)
-                : null
-              return {
-                scopeId: p.scope.id,
-                cells: p.result.cells,
-                runs: p.result.runs,
-                ...(p.result.componentWidthFeet !== undefined ? { componentWidthFeet: p.result.componentWidthFeet } : {}),
-                ...(p.factoryCut !== undefined ? { factoryCut: { cells: p.factoryCut.cells, pieces: p.factoryCut.pieces } } : {}),
-                ...(trim !== null ? { trimLengthFeet: trim } : {}),
-              }
-            }),
-          sheets: pageIds.map((pageId): [string, { width: number; height: number; feetPerPoint: number | null; regions: ScaleRegion[] }] => {
-            const box = projectPageBoxes.get(pageId)
-            return [pageId, {
-              width: box?.width ?? 0,
-              height: box?.height ?? 0,
-              feetPerPoint: projectCalibrations.get(pageId) ?? null,
-              regions: projectRegions.get(pageId) ?? [],
-            }]
-          }),
-          labels: pageIds.map((pageId): [string, string] => [pageId, sheetLabelForPageId(pageId)]),
-          drawings,
-          notes: [],
-        }
-      }
+      const snapshotsWanted = takeoffFor(projectMarkups, new Set(draft.scopes.map((sc) => sc.id))).length > 0
+      const make = async () => ({
+        estimate: draft,
+        snapshots: snapshotsWanted,
+        ...(await snapshotSources(draft.scopes, streams, onProgress)),
+      })
       let bytes: Uint8Array
       try {
         bytes = await estimatePdfInWorker(make)
@@ -11464,7 +11550,7 @@ export default function Workspace({
     } catch (err) {
       return { problem: err instanceof Error ? err.message : String(err), said: '' }
     }
-  }, [projectPath, documents, projectMarkups, projectPageBoxes, projectCalibrations, projectRegions, sheetLabelForPageId])
+  }, [projectMarkups, snapshotSources])
 
   // ------------------------------------------------------- the scope panel --
 

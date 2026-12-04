@@ -252,6 +252,24 @@ async function callBridge(name, inputs, session, onAlive) {
 }
 
 /** Several calls in one round trip (SPEC.lean.batch). */
+/**
+ * The pictures in a takeoff_images answer, as image blocks, and the answer
+ * with each data URL replaced by the number of its block: base64 in a
+ * transcript is unreadable and expensive.
+ */
+function splitPictures(result) {
+  if (!Array.isArray(result?.images) || !result.images.some((im) => typeof im?.dataUrl === 'string')) return null
+  const blocks = []
+  const images = result.images.map((im) => {
+    if (typeof im?.dataUrl !== 'string') return im
+    const { dataUrl, ...rest } = im
+    const mimeType = dataUrl.slice(5, dataUrl.indexOf(';')) || 'image/png'
+    blocks.push({ type: 'image', data: dataUrl.slice(dataUrl.indexOf(',') + 1), mimeType })
+    return { ...rest, image: blocks.length }
+  })
+  return { result: { ...result, images }, blocks }
+}
+
 async function callBatch(args, session, onAlive) {
   const calls = Array.isArray(args?.calls) ? args.calls : []
   if (calls.length === 0) throw new Error('Give `calls`: [{tool, arguments}, ...].')
@@ -270,6 +288,11 @@ async function callBatch(args, session, onAlive) {
       if (tool === 'redbeam_screenshot' && typeof result?.dataUrl === 'string') {
         images.push({ type: 'image', data: result.dataUrl.slice(result.dataUrl.indexOf(',') + 1), mimeType: 'image/png' })
         results.push({ call: i, tool, ok: true, result: { image: images.length } })
+      } else if (splitPictures(result) !== null) {
+        const split = splitPictures(result)
+        const first = images.length
+        images.push(...split.blocks)
+        results.push({ call: i, tool, ok: true, result: { ...split.result, images: split.result.images.map((im) => (im.image ? { ...im, image: im.image + first } : im)) } })
       } else {
         results.push({ call: i, tool, ok: true, result })
       }
@@ -317,6 +340,9 @@ async function callTool(name, args = {}, onAlive = () => {}) {
       content: [{ type: 'image', data: result.dataUrl.slice(comma + 1), mimeType: 'image/png' }],
     }
   }
+  // Takeoff images: what they are as text, then the pictures. No structuredContent: it would hide them.
+  const pictures = splitPictures(result)
+  if (pictures !== null) return { content: [{ type: 'text', text: asText(pictures.result) }, ...pictures.blocks] }
   return {
     content: [{ type: 'text', text: asText(result) }],
     structuredContent: result && typeof result === 'object' ? result : { value: result },
@@ -460,6 +486,6 @@ function startServer() {
   process.stderr.write(`REDBEAM MCP server ready. Discovery: ${DISCOVERY_FILE}\n`)
 }
 
-export { bridgeCall, callTool, tools, toolsWithAgent, resolveRefs, leanSchema, identity, startSession, sessionOf, guide, SKILL, SKILL_URI, skillHandout, METHOD_OF, ACTION_OF, startServer }
+export { bridgeCall, callTool, tools, toolsWithAgent, resolveRefs, splitPictures, leanSchema, identity, startSession, sessionOf, guide, SKILL, SKILL_URI, skillHandout, METHOD_OF, ACTION_OF, startServer }
 
 if (import.meta.url === `file://${process.argv[1]}`.replace(/\\/g, '/')) startServer()

@@ -559,7 +559,7 @@ const placeOn = (centre: number, size: number) =>
   size >= 1 ? (1 - size) / 2 : Math.min(Math.max(centre - size / 2, 0), 1 - size)
 
 /** The window a card shows when its picture is `w` by `h` points: its own scale, more drawing around it. */
-function widen(card: SnapshotCard, w: number, h: number): NormBox {
+export function widen(card: SnapshotCard, w: number, h: number): NormBox {
   const wn = w / card.zoom / card.sheetWidth
   const hn = h / card.zoom / card.sheetHeight
   const x0 = placeOn(card.focus.x, wn)
@@ -734,6 +734,20 @@ export async function addSnapshotPages(
     sections.set(scope.id, section)
   }
   return { pages, sections }
+}
+
+/**
+ * One picture on its own page, the way a snapshot page draws it: the sheet
+ * dimmed through `view`, the takeoff over it, the frame. For pictures an AI
+ * agent takes away (takeoffImages.ts) rather than a page of the package.
+ */
+export async function drawPicture(
+  doc: PDFDocument, page: PDFPage, sheets: SheetSet, card: SnapshotCard, at: Frame, view: NormBox, color: RGB,
+): Promise<void> {
+  const gs = statesFor(doc, page)
+  const ink = new Ink()
+  drawCard(ink, card, at, view, color, await sheetFor(doc, page, new Map(), sheets, card, view), gs)
+  commit(page, ink)
 }
 
 /** The sheet the key plan shows, and the part of it the takeoff covers. */

@@ -34,7 +34,7 @@ import {
   TRIM_SMOOTH_DEGREES, effectiveAreaRings, pathLength, pointInOrOnRegion, polylineLength, regionArea,
   resolveScaleForRings, trimEdges, trimPiecesForEdges,
   type Markup, type MarkupKind, type PanelCell, type Piece, type Point, type Region,
-  type RunLayoutEntry, type ScaleRegion,
+  type PatternShape, type RunLayoutEntry, type ScaleRegion,
 } from '@redbeam/domain'
 
 export interface NormPoint { x: number; y: number }
@@ -67,6 +67,12 @@ export interface PlanPieces {
    * (Aaron, 2026-11-24), so each area's picture draws it there.
    */
   trimLengthFeet?: number
+  /**
+   * A custom pattern's or stored primitive's geometry, every layer, in sheet
+   * points. When present it IS the layout, and `cells` and `runs` (its
+   * built-in layers, which it already holds) are not drawn again.
+   */
+  shapes?: readonly PatternShape[]
 }
 
 export interface PlanSheet {
@@ -322,6 +328,29 @@ function areaProduct(
   if (product === undefined) return { pieces, bands, seams }
   const regionBox = emptyBox()
   for (const ring of region) for (const p of ring) grow(regionBox, p)
+
+  if (product.shapes !== undefined && product.shapes.length > 0) {
+    // A pattern: its members, panels and frames as the engine laid them out.
+    // Hardware (points) is counted, not drawn.
+    for (const sh of product.shapes) {
+      if (sh.pageId !== pageId || sh.kind === 'point') continue
+      if (sh.kind === 'polygon') {
+        if (sh.points.length < 3) continue
+        const c = centroid(sh.points)
+        const probes = c === null ? sh.points : [c, ...sh.points]
+        if (!probes.some((q) => pointInOrOnRegion(q, region, 0.05))) continue
+        for (const q of sh.points) grow(content, q)
+        pieces.push({ ring: sh.points.map((q) => toNorm(q, sheet)), factoryCut: false })
+      } else if (sh.points.length >= 2) {
+        const a = sh.points[0]!, b = sh.points[sh.points.length - 1]!
+        if (!pointInOrOnRegion({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, region, 0.05)) continue
+        const width = sh.width ?? 0
+        for (const q of band(a, b, width) ?? [a, b]) grow(content, q)
+        bands.push({ a: toNorm(a, sheet), b: toNorm(b, sheet), width, factoryCut: false })
+      }
+    }
+    return { pieces, bands, seams }
+  }
 
   for (const cell of product.cells) {
     if (cell.pageId !== undefined && cell.pageId !== pageId) continue

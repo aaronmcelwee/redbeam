@@ -10,6 +10,7 @@
  */
 import EstimateWorker from './estimatePdfWorker.ts?worker'
 import { buildEstimatePdf, type EstimatePdfRequest } from './estimatePackage.js'
+import { buildTakeoffImages, type TakeoffImagesRequest, type TakeoffImagesResult } from './takeoffImages.js'
 
 type Reply = { id: number, ok: true, bytes: Uint8Array } | { id: number, ok: false, error: string }
 
@@ -35,6 +36,32 @@ export async function estimatePdfInWorker(make: () => Promise<EstimatePdfRequest
     if (reply === null) return buildEstimatePdf(await make())
     if (!reply.ok) throw new Error(reply.error)
     return reply.bytes
+  } finally {
+    worker.terminate()
+  }
+}
+
+type ImagesReply = { id: number, ok: true, result: TakeoffImagesResult } | { id: number, ok: false, error: string }
+
+/** An agent's takeoff images (takeoffImages.ts), built the same way: in a worker, or here if none starts. */
+export async function takeoffImagesInWorker(make: () => Promise<TakeoffImagesRequest>): Promise<TakeoffImagesResult> {
+  let worker: Worker
+  try {
+    worker = new EstimateWorker()
+  } catch {
+    return buildTakeoffImages(await make())
+  }
+  const request = await make()
+  try {
+    const reply = await new Promise<ImagesReply | null>((resolve) => {
+      worker.onmessage = (e: MessageEvent<ImagesReply>) => resolve(e.data)
+      worker.onerror = () => resolve(null)
+      const transfer = request.drawings.flatMap((d) => (d.bytes === null ? [] : [d.bytes.buffer as ArrayBuffer]))
+      worker.postMessage({ id: 1, kind: 'images', request }, [...new Set(transfer)])
+    })
+    if (reply === null) return buildTakeoffImages(await make())
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.result
   } finally {
     worker.terminate()
   }
