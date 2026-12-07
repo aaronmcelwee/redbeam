@@ -20,6 +20,7 @@ import {
   deviceLocations, factoryCutPieces, perimeterTrimLengthFeet, resolveScaleForRings, type FactoryCut,
   checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat, solidsFromFlat, ceilingTags, checkTags, scopeCode,
   drawnArcs, snapCurve, DRAWN_ARC_MIN_R_IN, SNAP_TOL_IN, gridBubbles, checkedPairs, gridScale, tileScale, sheetPens, SCALE_TOL, matchPreset, withoutSymbols,
+  Ink, areaSides, sectionMarks, ownSheet, readDetail, proposeEdges, uncovered, type EdgeMark, type LikeSuggestion, type FoundDetail,
   PATTERN_RECIPE_KEY, PATTERN_FORMAT, checkPatternRecipe, recipeErrorLine, productLabelFor, scopeProductLabel, readPatternRecipe, builtInAsRecipe,
   approvePatternRecipe, approvePatternLayer, removePatternLayer,
   PRIMITIVE_KEY, checkPrimitiveDefinition, readScopePrimitive, resolveValues, GENERATORS, describeGenerator, PRIMITIVE_EXAMPLES,
@@ -8348,6 +8349,109 @@ export default function Workspace({
               : set === null ? 'no scale set: the architect\'s numbers give the one above'
               : wrong ? `the set scale is ${Math.abs(errorPercent!)}% off the architect's ${by}: set the scale above (every length and area changes)`
               : `the set scale agrees with the architect's ${by}`,
+          }
+        }
+        case 'edge_details': {
+          // Each side of an area tied to the section detail that governs it (maxxit-submittals pdfgate: callouts, details,
+          // gate.propose/suggest/confirm). Reports by default; record writes proposals, suggest adds a like-condition
+          // detail with its reason, confirm makes proposals a person's (only on the person's word). Kept on the area.
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          const v = viewerRef.current
+          if (!v || ap.size.width === 0) return { error: 'no page is showing' }
+          const found = agentAreas(params)
+          if ('error' in found) return found
+          const W = ap.size.width, H = ap.size.height, fpp = ap.feetPerPoint
+          const ft = (pts: number) => (fpp !== null && fpp > 0 ? Math.round(pts * fpp * 100) / 100 : null)
+          const areasHere = found.areas.filter((m) => m.pageId === ap.id)
+          if (!areasHere.length) return { error: 'no area of that scope on this sheet' }
+          const ringsPt = areasHere.map((m) => m.rings.map((r) => r.map((p) => ({ x: p.x * W, y: p.y * H }))))
+          const sides = areaSides(areasHere.map((m, i) => ({ id: m.id, rings: ringsPt[i]! })))
+          const pt = v.getText(ap.index) ?? await v.requestText(ap.index, { priority: PRIORITY_THUMBNAIL })
+          const words = wordsOnPage(pt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
+          const g = await v.requestGeometry(ap.index, { priority: PRIORITY_THUMBNAIL })
+          if (!g.widths || !g.pens) return { error: 'this PDF reader gives no line weights or colours, so section cuts cannot be told apart' }
+          const flags = solidsFromFlat(g.segments, g.pens, ap.size).map((r) => {
+            const xs = r.map((q) => q.x), ys = r.map((q) => q.y)
+            return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }
+          })
+          const ink = new Ink(penSegsFromFlat(g.segments, g.widths, g.pens, ap.size), flags)
+          const own = ownSheet(words, ap.size) ?? (sheetLabelFor(ap.index) || null)
+          const marks = sectionMarks(words, ink, ringsPt, sides, own)
+          // Each detail the marks name, read on its own sheet in this PDF.
+          const sheetRows = sheetGroups.flatMap((gr) => gr.rows)
+          const names = [...new Set(areasHere.map((m) => scopesRef.current.find((sc) => sc.id === m.scopeId)?.label).filter((x): x is string => !!x).map((l) => scopeCode(l) ?? l))]
+          const details = new Map<string, FoundDetail>()
+          for (const c of marks) {
+            if (details.has(c.ref) || c.judged === 'away' || c.judged === 'no cut') continue
+            const at = pageForSheet(sheetRows, c.sheet)
+            if (at === null) { details.set(c.ref, { ref: c.ref, detail: c.detail, sheet: c.sheet, found: false, why: `sheet ${c.sheet} is not in this PDF` }); continue }
+            const size = at === ap.index ? ap.size : (v.getPageSize(at) ?? pageSizesRef.current[at] ?? null)
+            const dt = v.getText(at) ?? await v.requestText(at, { priority: PRIORITY_THUMBNAIL }).catch(() => null)
+            if (size === null || !dt) { details.set(c.ref, { ref: c.ref, detail: c.detail, sheet: c.sheet, page: at, found: false, why: `sheet ${c.sheet} could not be read` }); continue }
+            const dw = wordsOnPage(dt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * size.width, y0: w.box.y0 * size.height, x1: w.box.x1 * size.width, y1: w.box.y1 * size.height }))
+            details.set(c.ref, readDetail(c.ref, c.detail, c.sheet, at, dw, size, names))
+          }
+          const governs = (ref: string) => { const d = details.get(ref); return !!d?.found && d.kind === 'detail' }
+          // What the areas hold already, and what this call changes.
+          type EdgeContent = { edgeMarks?: EdgeMark[]; edgeLike?: LikeSuggestion[] }
+          const held = areasHere.map((m) => ((m as { content?: unknown }).content ?? {}) as EdgeContent)
+          let edges = held.flatMap((c) => c.edgeMarks ?? [])
+          let like = held.flatMap((c) => c.edgeLike ?? [])
+          const sideIds = new Set(sides.map((sd) => sd.id))
+          const sug = params['suggest'] as { sides?: unknown; detail?: unknown; why?: unknown; condition?: unknown } | undefined
+          if (sug !== undefined) {
+            const ss = Array.isArray(sug.sides) ? sug.sides.map(String) : []
+            if (!ss.length || ss.some((x) => !sideIds.has(x))) return { error: `suggest.sides must name sides of these areas: ${[...sideIds].slice(0, 12).join(', ')}` }
+            if (typeof sug.detail !== 'string' || !/\//.test(sug.detail)) return { error: 'suggest.detail is a detail ref such as A5.01/3' }
+            if (typeof sug.why !== 'string' || !sug.why.trim()) return { error: 'say why this detail is the like condition here (suggest.why)' }
+            if (sug.condition !== undefined && sug.condition !== 'wall' && sug.condition !== 'open') return { error: "suggest.condition is 'wall' (the edge dies into a wall) or 'open' (the edge floats free)" }
+            like = [...like, { sides: ss, detail: sug.detail, why: sug.why.trim(), ...(sug.condition ? { condition: sug.condition as 'wall' | 'open' } : {}) }]
+            if (!details.has(sug.detail)) details.set(sug.detail, { ref: sug.detail, detail: sug.detail.split('/')[1]!, sheet: sug.detail.split('/')[0]!, found: true, kind: 'detail' })
+          }
+          const write = params['record'] === true || sug !== undefined || params['confirm'] !== undefined
+          if (write) edges = proposeEdges(sides, marks, (ref) => governs(ref) || like.some((l) => l.detail === ref), edges, like)
+          if (params['confirm'] !== undefined) {
+            const want = Array.isArray(params['confirm']) ? (params['confirm'] as unknown[]).map(String) : []
+            const cond = params['condition'] === 'wall' || params['condition'] === 'open' ? params['condition'] : undefined
+            for (const id of want) {
+              const e = edges.find((x) => x.id === id && x.state === 'proposed')
+              if (!e) return { error: `${id} is not a proposed edge mark here` }
+              const c = e.condition ?? cond ?? (e.detail ? details.get(e.detail)?.condition : null) ?? null
+              if (!c) return { error: `edge ${id} has no detail condition yet: say whether ${e.detail ?? 'it'} is 'wall' or 'open' (condition)` }
+              Object.assign(e, { state: 'confirmed', condition: c })
+            }
+          }
+          let changed = false
+          if (write) {
+            const cmds = areasHere.map((m, i) => {
+              const before = ((m as { content?: unknown }).content ?? {}) as Record<string, unknown>
+              const mine = new Set(sides.filter((sd) => sd.area === m.id).map((sd) => sd.id))
+              const after = { ...before, edgeMarks: edges.filter((e) => mine.has(e.side)), edgeLike: like.filter((l) => l.sides.some((x) => mine.has(x))) }
+              return JSON.stringify(before) === JSON.stringify(after) ? null : cmdEditContent(m.id, before, after, 'edge details', { documentId: m.documentId, pageId: m.pageId }, 'agent')
+            }).filter((c): c is NonNullable<typeof c> => c !== null)
+            if (cmds.length) { await runCommand(cmds.length === 1 ? cmds[0]! : cmdBatch('edge details', cmds)); changed = true }
+          }
+          const n = (q: { x: number; y: number }) => ({ x: Math.round((q.x / W) * 1e5) / 1e5, y: Math.round((q.y / H) * 1e5) / 1e5 })
+          if (params['show'] !== false) {
+            const lines: LineOverlay[] = []
+            for (const sd of sides) for (let i = 1; i < sd.pts.length; i++) {
+              const a = n(sd.pts[i - 1]!), b = n(sd.pts[i]!), mine = edges.filter((e) => e.side === sd.id)
+              const ok = mine.length > 0 && uncovered(sd, mine).length === 0
+              lines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, color: ok ? '#1f6feb' : '#d1242f', opacity: 0.95, width: 3, dashed: ok && mine.some((e) => e.state === 'proposed') })
+            }
+            setEdgeLines({ pageId: ap.id, lines })
+          }
+          const open = sides.filter((sd) => sd.len > 1).map((sd) => ({ side: sd.id, open: uncovered(sd, edges.filter((e) => e.side === sd.id)) })).filter((x) => x.open.length > 0)
+          return {
+            sides: sides.filter((sd) => sd.len > 1).map((sd) => ({ side: sd.id, lengthFeet: ft(sd.len), from: n(sd.pts[0]!), to: n(sd.pts[sd.pts.length - 1]!) })),
+            marks: marks.map((c) => ({ id: c.id, ref: c.ref, at: n(c.at), judged: c.judged, how: c.how, ...(c.notes.length ? { notes: c.notes } : {}), hits: c.hits.map((h) => ({ side: h.side, atFeet: ft(h.at) })) })),
+            details: [...details.values()],
+            edges: edges.map((e) => ({ ...e, fromFeet: ft(e.from), toFeet: ft(e.to) })),
+            open: open.map((x) => ({ side: x.side, stretchesFeet: x.open.map(([a, b]) => [ft(a), ft(b)]) })),
+            changed,
+            rule: open.length === 0 && edges.every((e) => e.state === 'confirmed') ? 'every edge has a confirmed detail'
+              : !write ? 'record: true writes the marks\' proposals; for a side no mark crosses, suggest the like detail with a reason; a person confirms'
+              : open.length ? 'sides still open: suggest a like detail (with why) or ask the person' : 'proposals wait for the person\'s word (confirm)',
           }
         }
         case 'check_tags': {

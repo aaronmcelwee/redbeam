@@ -142,7 +142,8 @@
     "redbeam_check_edges": "invoke_ui_action",
     "redbeam_check_tags": "invoke_ui_action",
     "redbeam_snap_curves": "invoke_ui_action",
-    "redbeam_verify_scale": "invoke_ui_action"
+    "redbeam_verify_scale": "invoke_ui_action",
+    "redbeam_edge_details": "invoke_ui_action"
   },
   "actionOf": {
     "redbeam_get_bom": "get_bom",
@@ -234,7 +235,8 @@
     "redbeam_check_edges": "check_edges",
     "redbeam_check_tags": "check_tags",
     "redbeam_snap_curves": "snap_curves",
-    "redbeam_verify_scale": "verify_scale"
+    "redbeam_verify_scale": "verify_scale",
+    "redbeam_edge_details": "edge_details"
   },
   "tools": [
     {
@@ -880,6 +882,43 @@
       },
       "annotations": {
         "readOnlyHint": true
+      }
+    },
+    {
+      "name": "redbeam_edge_details",
+      "description": "Each side of an area tied to its section detail: the plan's section marks, what each cut crosses, and the detail read on its own sheet. record: true writes proposals; suggest {sides, detail, why, condition?} gives a side no cut crosses the like detail; confirm [ids] only at the person's word.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "markupId": {
+            "type": "string"
+          },
+          "scopeId": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "record": {
+            "type": "boolean"
+          },
+          "suggest": {
+            "type": "object"
+          },
+          "confirm": {
+            "type": "array"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "wall",
+              "open"
+            ]
+          },
+          "show": {
+            "type": "boolean"
+          }
+        }
       }
     },
     {
@@ -3550,7 +3589,8 @@
               "check_edges",
               "check_tags",
               "snap_curves",
-              "verify_scale"
+              "verify_scale",
+              "edge_details"
             ]
           },
           "tool": {
@@ -4296,6 +4336,18 @@
           },
           "symbols": {
             "type": "boolean"
+          },
+          "record": {
+            "type": "boolean"
+          },
+          "suggest": {
+            "type": "object"
+          },
+          "confirm": {
+            "type": "array"
+          },
+          "condition": {
+            "type": "string"
           }
         },
         "required": [
