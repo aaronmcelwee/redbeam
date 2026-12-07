@@ -109,7 +109,28 @@ export interface GeometryBackend {
   segmentClose(seg: number): boolean
   /** FPDFPathSegment_GetPoint, in the object's own space. */
   segmentPoint(seg: number): { x: number; y: number } | null
+  /**
+   * How a path object is drawn: stroke width (its own space), stroke colour,
+   * dashed, and whether it is only filled. Optional: a backend without it gives
+   * geometry with no pens, and everything that reads pens says so.
+   */
+  objectPen?(obj: number): ObjectPen | null
 }
+
+/** A path object's pen, as `objectPen` reads it. */
+export interface ObjectPen {
+  width: number
+  /** 0xRRGGBB. */
+  rgb: number
+  dashed: boolean
+  /** Filled and not stroked: a solid (poché, a filled symbol). */
+  fillOnly: boolean
+}
+
+/** Bits of a segment's entry in `PageGeometry.pens`, above the 24 colour bits. */
+export const PEN_DASHED = 1 << 24
+export const PEN_FILL_ONLY = 1 << 25
+export const PEN_KNOWN = 1 << 26
 
 export interface ExtractGeometryOptions {
   /**
@@ -157,6 +178,14 @@ export interface PageGeometry {
    */
   segments: Float32Array
   segmentCount: number
+  /**
+   * Per segment, when the backend reads pens: the stroke width in PDF points,
+   * and the colour (0xRRGGBB) with PEN_DASHED / PEN_FILL_ONLY / PEN_KNOWN.
+   * The submittal's boundary check tells a wall face from a pattern, a
+   * dimension or an overhead line by these, so REDBEAM can too.
+   */
+  widths?: Float32Array
+  pens?: Uint32Array
   /** The box the segments were normalized against. Kept for diagnostics. */
   box: PageBox
   clip: NormClip
@@ -247,6 +276,9 @@ function boundsToClip(box: PageBox, b: PageBox): NormClip {
 
 interface Emitter {
   push(ax: number, ay: number, bx: number, by: number): boolean
+  /** The pen the next pushes are drawn with. */
+  width: number
+  pen: number
 }
 
 /**
@@ -300,6 +332,9 @@ export function extractPageGeometry(
   const minLenNormY = pageH > 0 ? minLength / pageH : 0
 
   const out = new Float32Array(Math.max(4, maxSegments * 4))
+  const withPens = typeof backend.objectPen === 'function'
+  const widths = withPens ? new Float32Array(Math.max(1, maxSegments)) : null
+  const pens = withPens ? new Uint32Array(Math.max(1, maxSegments)) : null
   let n = 0
   let droppedShort = 0
   let droppedOffPage = 0
@@ -313,6 +348,8 @@ export function extractPageGeometry(
   const clipY1 = clip.y1 + overflow
 
   const emitter: Emitter = {
+    width: 0,
+    pen: 0,
     push(ax, ay, bx, by) {
       if (n >= maxSegments) {
         truncated = true
@@ -338,6 +375,7 @@ export function extractPageGeometry(
       out[at + 1] = ay
       out[at + 2] = bx
       out[at + 3] = by
+      if (widths) { widths[n] = this.width; pens![n] = this.pen }
       n++
       return true
     },
@@ -376,6 +414,13 @@ export function extractPageGeometry(
         }
       }
     }
+    if (withPens) {
+      const p = backend.objectPen!(obj)
+      // A width is in the object's own space: scaled by the matrix's mean stretch.
+      const k = Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c)) || 1
+      emitter.width = p ? p.width * k : 0
+      emitter.pen = p ? ((p.rgb & 0xffffff) | (p.dashed ? PEN_DASHED : 0) | (p.fillOnly ? PEN_FILL_ONLY : 0) | PEN_KNOWN) >>> 0 : 0
+    }
     return walkPath(backend, obj, matrix, box, curveSteps, emitter)
   }
 
@@ -389,6 +434,7 @@ export function extractPageGeometry(
     page: pageIndex,
     segments: out.subarray(0, n * 4).slice(),
     segmentCount: n,
+    ...(widths && pens ? { widths: widths.subarray(0, n).slice(), pens: pens.subarray(0, n).slice() } : {}),
     box,
     clip,
     pageObjects,
@@ -537,6 +583,10 @@ export interface PdfiumLike {
   FPDFPathSegment_GetType(seg: number): number
   FPDFPathSegment_GetClose(seg: number): boolean
   FPDFPathSegment_GetPoint(seg: number, xPtr: number, yPtr: number): boolean
+  FPDFPageObj_GetStrokeWidth?(obj: number, widthPtr: number): boolean
+  FPDFPageObj_GetStrokeColor?(obj: number, r: number, g: number, b: number, a: number): boolean
+  FPDFPageObj_GetDashCount?(obj: number): number
+  FPDFPath_GetDrawMode?(obj: number, fillModePtr: number, strokePtr: number): boolean
 }
 
 /**
@@ -607,5 +657,24 @@ export function createPdfiumGeometryBackend(
       const f = heap()
       return { x: f[scratch >> 2]!, y: f[(scratch >> 2) + 1]! }
     },
+    ...(pdfium.FPDFPageObj_GetStrokeWidth && pdfium.FPDFPageObj_GetStrokeColor ? {
+      objectPen: (obj: number): ObjectPen | null => {
+        // Out-parameters at offsets the matrix and bounds reads do not use at the same time.
+        const f = heap(), i = scratch >> 2
+        const width = pdfium.FPDFPageObj_GetStrokeWidth!(obj, scratch) ? f[i]! : 0
+        let rgb = 0
+        if (pdfium.FPDFPageObj_GetStrokeColor!(obj, scratch, scratch + 4, scratch + 8, scratch + 12)) {
+          const u = new Uint32Array(heap().buffer, scratch, 3)
+          rgb = ((u[0]! & 255) << 16) | ((u[1]! & 255) << 8) | (u[2]! & 255)
+        }
+        const dashed = (pdfium.FPDFPageObj_GetDashCount?.(obj) ?? 0) > 0
+        let fillOnly = false
+        if (pdfium.FPDFPath_GetDrawMode?.(obj, scratch, scratch + 4)) {
+          const d = new Int32Array(heap().buffer, scratch, 2)
+          fillOnly = d[0]! !== 0 && d[1]! === 0
+        }
+        return { width, rgb, dashed, fillOnly }
+      },
+    } : {}),
   }
 }

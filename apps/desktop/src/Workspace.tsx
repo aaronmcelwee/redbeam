@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { pause, until } from './agents/wait.js'
-import { PRIORITY_THUMBNAIL, Viewer, clampViewport, segmentsInClip, linkAt, zoomAbout, type OverlaySet, type Viewport, type PageAnnotation, type PageLink } from '@redbeam/viewer'
+import { PRIORITY_THUMBNAIL, Viewer, clampViewport, segmentsInClip, linkAt, zoomAbout, type LineOverlay, type OverlaySet, type Viewport, type PageAnnotation, type PageLink } from '@redbeam/viewer'
 import PdfWorker from '@redbeam/viewer/worker?worker'
 import {
   calibrationFromReference, calculateScopeQuantities, parseNumberOrFraction, parseLengthInput, isLengthUnit,
@@ -18,7 +18,7 @@ import {
   canonicalProductType, scopeDefaultDirectionFrom as scopeDirectionOf, formatFeetInches,
   editableMeasures, measureHelp, readString, unitDisplayText, readBool, alignSeamsOf, cassettePieceList,
   deviceLocations, factoryCutPieces, perimeterTrimLengthFeet, resolveScaleForRings, type FactoryCut,
-  checkOutline, type OutlineIssue,
+  checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat,
   PATTERN_RECIPE_KEY, PATTERN_FORMAT, checkPatternRecipe, recipeErrorLine, productLabelFor, scopeProductLabel, readPatternRecipe, builtInAsRecipe,
   approvePatternRecipe, approvePatternLayer, removePatternLayer,
   PRIMITIVE_KEY, checkPrimitiveDefinition, readScopePrimitive, resolveValues, GENERATORS, describeGenerator, PRIMITIVE_EXAMPLES,
@@ -173,7 +173,7 @@ import { findInPageText, foldDashes, pageForSheet, wordsOnPage, type TextMatch }
 import type { PageText } from '@redbeam/viewer'
 import { detectPattern, linesFromSegments, measurePoints } from './search/measure.js'
 import { describeAllProducts, describeProduct, measuresAsText, missingKeys, spacingSourceFlag, unknownSpecKeys } from './agent/products.js'
-import { ringsAreaPoints, snapToLinework } from './agent/snapTrace.js'
+import { ringsAreaPoints, snapToLinework, snappableFlat } from './agent/snapTrace.js'
 import { traceFieldInWorker } from './agent/fieldTraceInWorker.js'
 import { expandRing } from './agent/arcs.js'
 import { checkScale, statedScales } from './agent/statedScale.js'
@@ -812,6 +812,8 @@ export default function Workspace({
   const archivedScopesRef = useRef<Scope[]>([])
   const [activeScope, setActiveScope] = useState<string | null>(null)
   const [markups, setMarkups] = useState<Markup[]>([])
+  /** The last edge check's sides, green on an architect boundary line, red off one (check_edges). */
+  const [edgeLines, setEdgeLines] = useState<{ pageId: string; lines: LineOverlay[] } | null>(null)
   /**
    * Markups waiting to be accepted: other apps' markups brought in from the
    * PDF (export/adopt.ts). Shown on the sheet, dashed, and selectable, but kept
@@ -2932,9 +2934,10 @@ export default function Workspace({
     if (!v) return
     // A hole is shown by its area's shape, not as an object of its own.
     const set: OverlaySet = toOverlay(markups.filter((m) => !isCutId(m.id)), scopes, pendingIdsRef.current)
+    if (edgeLines !== null && edgeLines.pageId === pageIdFor(docIdRef.current, pageIndexRef.current)) set.lines.push(...edgeLines.lines)
     v.setOverlay(set)
     requestPaint()
-  }, [markups, scopes, requestPaint])
+  }, [markups, scopes, requestPaint, edgeLines])
 
   /*
    * Quantities and pieces, DERIVED in the render that changed their inputs.
@@ -8249,6 +8252,62 @@ export default function Workspace({
          * length, longest first. Read from the PDF's vector paths, the same
          * geometry snapping uses.
          */
+        /*
+         * Each side of an area checked against the architect's own lines, the
+         * same way the submittal checks it (domain boundary.ts): green where it
+         * sits on a boundary line (a wall face, where the ceiling pattern ends,
+         * a ceiling edge, glazing), red anywhere else, with where the line is.
+         */
+        case 'check_edges': {
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          const v = viewerRef.current
+          if (!v || ap.size.width === 0) return { error: 'no page is showing' }
+          const found = agentAreas(params)
+          if ('error' in found) return found
+          const W = ap.size.width, H = ap.size.height
+          const fpp = ap.feetPerPoint
+          const ppi = fpp !== null && fpp > 0 ? 1 / (12 * fpp) : null
+          const pad = (ppi !== null ? 48 * ppi : 24)
+          const pt = v.getText(ap.index) ?? await v.requestText(ap.index, { priority: PRIORITY_THUMBNAIL })
+          const lines: LineOverlay[] = []
+          const areas: unknown[] = []
+          let red = 0
+          for (const m of found.areas) {
+            if (m.pageId !== ap.id) continue
+            const all = m.rings.flat()
+            const clip = {
+              x0: Math.max(0, Math.min(...all.map((p) => p.x)) - pad / W), y0: Math.max(0, Math.min(...all.map((p) => p.y)) - pad / H),
+              x1: Math.min(1, Math.max(...all.map((p) => p.x)) + pad / W), y1: Math.min(1, Math.max(...all.map((p) => p.y)) + pad / H),
+            }
+            const g = await v.requestGeometry(ap.index, { clip, priority: PRIORITY_THUMBNAIL, maxSegments: 200_000 })
+            if (!g.widths || !g.pens) return { error: 'this PDF reader gives no line weights or colours, so lines cannot be told apart' }
+            const words = wordsOnPage(pt, clip).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
+            const P = new SheetLines(penSegsFromFlat(g.segments, g.widths, g.pens, ap.size), words)
+            const sides = checkSides(m.rings.map((r) => r.map((p) => ({ x: p.x * W, y: p.y * H }))), P, ppi)
+            const n = (p: { x: number; y: number }) => ({ x: Math.round((p.x / W) * 1e5) / 1e5, y: Math.round((p.y / H) * 1e5) / 1e5 })
+            for (const s of sides) {
+              const ok = s.verdict === 'verified'
+              if (!ok) red++
+              const a = n(s.a), b = n(s.b)
+              lines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, color: ok ? '#1a9a4a' : '#d1242f', opacity: 0.95, width: 3, dashed: s.verdict === 'partial' })
+            }
+            areas.push({
+              markupId: m.id,
+              sides: sides.map((s) => ({
+                ring: s.ring, side: s.side, verdict: s.verdict, why: s.why,
+                ...(s.line ? { line: [n(s.line[0]), n(s.line[1])] } : {}),
+                ...(s.matched && ppi !== null ? { offInches: Math.round((Math.abs(s.matched.offPt) / ppi) * 10) / 10 } : {}),
+                ...(s.beyond ? { beyond: s.beyond } : {}),
+              })),
+            })
+          }
+          if (params['show'] !== false) setEdgeLines({ pageId: ap.id, lines })
+          return {
+            areas, red,
+            ...(ppi === null ? { note: 'no scale on this sheet: lines were looked for within 12 pt; set the scale for a check in inches' } : {}),
+            rule: red === 0 ? 'every side sits on an architect boundary line' : 'a takeoff goes to hand-off with no red sides, or a reason for each one',
+          }
+        }
         case 'get_lines': {
           if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
           const v = viewerRef.current
@@ -10408,8 +10467,10 @@ export default function Workspace({
           }
           const r5 = (n: number) => Math.round(n * 1e5) / 1e5
           // Back onto the drawing's own lines: the raster's edge is a cell or two off them.
+          // Snap to lines that can be an edge only: not dashed (overhead, grid), not a coloured mark-up, not the notes pen.
+          const snapTo = g.widths && g.pens ? snappableFlat(g.segments, g.widths, g.pens, ap.size) : g.segments
           const onLines = params['snap'] === false ? { rings: result.region, moved: 0 }
-            : snapToLinework(result.region, g.segments, { width: ap.size.width, height: ap.size.height }, Math.max(3, (frame / 512) * 2.5))
+            : snapToLinework(result.region, snapTo, { width: ap.size.width, height: ap.size.height }, Math.max(3, (frame / 512) * 2.5))
           const rings = onLines.rings.map((ring) => ring.map((p) => ({ x: r5(p.x), y: r5(p.y) })))
           const areaPts = onLines.moved > 0 ? ringsAreaPoints(onLines.rings, { width: ap.size.width, height: ap.size.height }) : result.areaPoints2
           const areaSqFt = fpp !== undefined && fpp > 0 ? Math.round(areaPts * fpp * fpp * 100) / 100 : null

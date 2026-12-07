@@ -256,7 +256,8 @@ test('the listed tools are lean: no catch-all, short shared inputs, and a size t
   // 133 KB from 0.3.147: bulk delete (delete_markups, delete_scope), so clearing a file is one call, not 748.
   // 134 KB from 0.3.148: sort_bluebeam_markups (accept_imported retired), a whole Bluebeam takeoff into scopes in one call.
   // 136 KB from 0.3.155: takeoff_images, export-grade pictures of the takeoff for an agent's own proposal.
-  assert.ok(bytes < 136_000, `tools/list is ${bytes} bytes`)
+  // 137 KB: check_edges, each side of an area against the architect's lines, as the submittal checks it.
+  assert.ok(bytes < 137_000, `tools/list is ${bytes} bytes`)
 })
 
 test('a batch fills in values from earlier answers', async () => {

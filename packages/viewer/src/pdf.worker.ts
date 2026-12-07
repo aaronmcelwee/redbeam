@@ -920,6 +920,7 @@ async function run(job: Job) {
           page: job.page,
           segments: g.segments,
           segmentCount: g.segmentCount,
+          ...(g.widths && g.pens ? { widths: g.widths, pens: g.pens } : {}),
           box: g.box,
           clip: turns === 0 ? g.clip : rotateNormBox(g.clip, turns),
           pageObjects: g.pageObjects,
@@ -927,7 +928,7 @@ async function run(job: Job) {
           truncated: g.truncated,
           ms: now() - t0,
         },
-        [g.segments.buffer],
+        g.widths && g.pens ? [g.segments.buffer, g.widths.buffer, g.pens.buffer] : [g.segments.buffer],
       )
     } catch (err) {
       post({

@@ -138,7 +138,8 @@
     "redbeam_delete_markups": "invoke_ui_action",
     "redbeam_delete_scope": "invoke_ui_action",
     "redbeam_sort_bluebeam_markups": "invoke_ui_action",
-    "redbeam_takeoff_images": "invoke_ui_action"
+    "redbeam_takeoff_images": "invoke_ui_action",
+    "redbeam_check_edges": "invoke_ui_action"
   },
   "actionOf": {
     "redbeam_get_bom": "get_bom",
@@ -226,7 +227,8 @@
     "redbeam_delete_markups": "delete_markups",
     "redbeam_delete_scope": "delete_scope",
     "redbeam_sort_bluebeam_markups": "sort_bluebeam_markups",
-    "redbeam_takeoff_images": "takeoff_images"
+    "redbeam_takeoff_images": "takeoff_images",
+    "redbeam_check_edges": "check_edges"
   },
   "tools": [
     {
@@ -794,6 +796,30 @@
         "required": [
           "rect"
         ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "redbeam_check_edges",
+      "description": "Each side of an area against the architect's lines, as the submittal checks it: verified, partial or none, why, and where the line is. Sides show green/red. Hand off with no red.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "markupId": {
+            "type": "string"
+          },
+          "scopeId": {
+            "type": "string"
+          },
+          "point": {
+            "type": "object"
+          },
+          "show": {
+            "type": "boolean"
+          }
+        }
       },
       "annotations": {
         "readOnlyHint": true
@@ -3460,7 +3486,8 @@
               "save_primitive",
               "list_primitives",
               "describe_primitive",
-              "takeoff_images"
+              "takeoff_images",
+              "check_edges"
             ]
           },
           "tool": {
@@ -4196,6 +4223,10 @@
               "jpeg"
             ],
             "description": "Default png; jpeg is smaller."
+          },
+          "show": {
+            "type": "boolean",
+            "description": "check_edges: draw the sides green or red. Default true."
           }
         },
         "required": [
