@@ -83,6 +83,7 @@ const unit = (a: Point, b: Point): [Point, number] => {
 const maxc = (rgb: number) => Math.max((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)
 const minc = (rgb: number) => Math.min((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255)
 const r2 = (x: number) => Math.round(x * 100) / 100
+const ringArea = (r: Polygon) => r.reduce((s, p, i) => { const q = r[(i + 1) % r.length]!; return s + p.x * q.y - q.x * p.y }, 0) / 2
 
 export interface Pens { wall: number | null; ceiling: number | null; notes: number[] }
 
@@ -127,8 +128,11 @@ export class SheetLines {
   scope: Polygon[] = []
   patternPen: Set<string> | null = null
   ppi: number | null = null
+  /** Filled shapes (poché: a wall or column cut drawn solid), as rings. */
+  readonly solids: Polygon[]
 
-  constructor(segs: readonly PenSeg[], words: readonly SheetWord[] = [], cell = 24) {
+  constructor(segs: readonly PenSeg[], words: readonly SheetWord[] = [], cell = 24, solids: readonly Polygon[] = []) {
+    this.solids = solids.filter((r) => r.length >= 3 && Math.abs(ringArea(r)) > 0.5)
     this.segs = segs.filter((s) => len(s) > 0.3)
     this.pens = sheetPens(this.segs)
     this.words = [...words]
@@ -152,6 +156,10 @@ export class SheetLines {
       for (let y = Math.floor(Math.min(y0, y1) / c); y <= Math.floor(Math.max(y0, y1) / c); y++)
         for (const i of this.grid.get(`${x},${y}`) ?? []) if (!seen.has(i)) { seen.add(i); out.push(this.segs[i]!) }
     return out
+  }
+
+  inSolid(p: Point): boolean {
+    return this.solids.some((r) => pointInPolygon(p, r))
   }
 
   inScope(p: Point): boolean {
@@ -402,6 +410,127 @@ export function classify(groups: Group[], f: Frame, P: SheetLines, inward: numbe
   return groups
 }
 
+const HATCH_MAX_IN = 24
+const HATCH_STROKE = 6
+const SOLID_IN = 6
+const HATCH_ANG = 8
+const POCHE_IN = 1
+
+/**
+ * The side runs along the face of a solid fill (poché) beyond it: a wall or
+ * column cut. CL03's grey piers between window bays left 26 sides open until
+ * they were read this way.
+ */
+export function pocheFace(f: Frame, P: SheetLines, band: number, inward: number): Group | null {
+  if (!P.solids.length || f.L <= 0) return null
+  const d = POCHE_IN * band / BAND_IN
+  const k = Math.max(4, Math.floor(f.L / (d || 1)))
+  let hit = 0
+  const spans: Array<[number, number]> = []
+  for (let i = 0; i < k; i++) {
+    const t = (i + 0.5) / k * f.L
+    const p = { x: f.a.x + f.u.x * t, y: f.a.y + f.u.y * t }
+    const out = { x: p.x - f.n.x * inward * d, y: p.y - f.n.y * inward * d }
+    const inn = { x: p.x + f.n.x * inward * d * 0.5, y: p.y + f.n.y * inward * d * 0.5 }
+    if (P.inSolid(out) && !P.inSolid(inn)) { hit++; spans.push([i / k * f.L, (i + 1) / k * f.L]) }
+  }
+  const cover = hit / k
+  if (cover < 0.5) return null
+  return { off: 0, slope: 0, pen: 'solid', w: 0, spans, segs: [], cover, L: f.L, class: 'wall face', why: 'the face of a solid fill beyond it: poché, a wall or column cut' }
+}
+
+/**
+ * A band of hatching along the side (short strokes across it, packed between
+ * two offsets, clear either side): the cut of a wall or bulkhead. Its face
+ * toward the ceiling, as a line. DFW 310A draws its corridor walls only this
+ * way: the estimator area ran 19% into them.
+ */
+export function hatchedBand(f: Frame, P: SheetLines, band: number, inward: number): (Group & { band: [number, number] }) | null {
+  const L = f.L
+  if (L < 24) return null
+  const reach = band * 2
+  const pts: Array<[number, number]> = []
+  const end = { x: f.a.x + f.u.x * L, y: f.a.y + f.u.y * L }
+  for (const s of segNearBox(P, [f.a, end], reach)) {
+    const [v, l] = unit({ x: s.x1, y: s.y1 }, { x: s.x2, y: s.y2 })
+    const k = penKind(s, P.pens)
+    if (l > HATCH_STROKE || Math.abs(v.x * f.u.x + v.y * f.u.y) > cosd(20) || k === 'markup' || k === 'dashed') continue
+    const m = Math.max(1, Math.ceil(l))
+    for (let i = 0; i <= m; i++) {
+      const [t, o] = local(f, { x: s.x1 + (s.x2 - s.x1) * i / m, y: s.y1 + (s.y2 - s.y1) * i / m })
+      if (t >= 0 && t < L && Math.abs(o) <= reach) pts.push([t, o])
+    }
+  }
+  if (pts.length < 20) return null
+  const cell = 4, nt = Math.max(1, Math.floor(L / cell)), ppi = band / BAND_IN
+  let best: { n: number; sl: number; hits: Map<number, Set<number>> } | null = null
+  for (let k = -HATCH_ANG * 4; k <= HATCH_ANG * 4; k++) {
+    const sl = Math.tan((k / 4) * Math.PI / 180)
+    const hits = new Map<number, Set<number>>()
+    for (const [t, o] of pts) {
+      const key = Math.floor(o - sl * (t - L / 2))
+      let s = hits.get(key)
+      if (!s) { s = new Set(); hits.set(key, s) }
+      s.add(Math.min(Math.floor(t / cell), nt - 1))
+    }
+    for (const ts of hits.values()) if (best === null || ts.size > best.n) best = { n: ts.size, sl, hits }
+  }
+  const { sl, hits } = best!
+  const dense = [...hits].filter(([, ts]) => ts.size >= 0.6 * nt).map(([o]) => o).sort((x, y) => x - y)
+  const runs: Array<[number, number]> = []
+  for (const o of dense) { const r = runs[runs.length - 1]; if (r && o - r[1] <= 1) r[1] = o; else runs.push([o, o]) }
+  for (const [o0, o1] of runs.sort((x, y) => (y[1] - y[0]) - (x[1] - x[0]))) {
+    const wide = o1 + 1 - o0
+    if (wide < 2 || wide > HATCH_MAX_IN * ppi) continue
+    if ([o0 - 2, o1 + 2].some((o) => (hits.get(o)?.size ?? 0) >= 0.3 * nt)) continue
+    const cells = new Map<number, number[]>()
+    for (const [t, o] of pts) {
+      const r = o - sl * (t - L / 2)
+      if (r >= o0 - 0.5 && r <= o1 + 1.5) { const c = Math.floor(t / cell); const a = cells.get(c); if (a) a.push(o); else cells.set(c, [o]) }
+    }
+    if (cells.size < 0.6 * nt) continue
+    const xs = [...cells.keys()].sort((x, y) => x - y)
+    const ts = xs.map((c) => (c + 0.5) * cell)
+    const ys = xs.map((c) => cells.get(c)!.reduce((a, b) => (b * inward > a * inward ? b : a)))
+    const res = ys.map((y, i) => y - sl * (ts[i]! - L / 2))
+    const sorted = [...res].sort((x, y) => x - y)
+    const med = sorted.length % 2 ? sorted[(sorted.length - 1) / 2]! : (sorted[sorted.length / 2 - 1]! + sorted[sorted.length / 2]!) / 2
+    const keep = ts.map((t, i) => [t, ys[i]!, res[i]!] as const).filter(([, , r]) => Math.abs(r - med) < 1.5)
+    const tm = keep.reduce((s, [t]) => s + t, 0) / keep.length, ym = keep.reduce((s, [, y]) => s + y, 0) / keep.length
+    const vr = keep.reduce((s, [t]) => s + (t - tm) ** 2, 0) || 1
+    const slope = keep.reduce((s, [t, y]) => s + (t - tm) * (y - ym), 0) / vr
+    const off = ym + slope * (L / 2 - tm)
+    if (Math.abs(off) > reach) continue
+    const spans: Array<[number, number]> = []
+    for (const c of xs) { const s = spans[spans.length - 1]; if (s && c * cell - s[1] <= cell) s[1] = (c + 1) * cell; else spans.push([c * cell, (c + 1) * cell]) }
+    const cover = spans.reduce((s, [a, b]) => s + Math.min(b, L) - a, 0) / L
+    return {
+      off, slope, pen: 'hatch', w: 0, spans, segs: [], cover: Math.min(cover, 1), L, class: 'wall face', band: [o0, o1 + 1],
+      why: `the face of a hatched band ${Math.round(wide / ppi)}" wide beyond it: a wall or bulkhead cut (a solid element)`,
+    }
+  }
+  return null
+}
+
+/** Filled shapes from flat geometry: the fill-only strokes chained into rings (each path's outline comes in order). */
+export function solidsFromFlat(segments: ArrayLike<number>, pens: ArrayLike<number>, page: { width: number; height: number }): Polygon[] {
+  const out: Polygon[] = []
+  let ring: Point[] = []
+  const close = () => { if (ring.length >= 3) out.push(ring); ring = [] }
+  for (let i = 0; i * 4 + 3 < segments.length; i++) {
+    if (!((pens[i]! >>> 0) & (1 << 25))) { close(); continue }
+    const a = { x: segments[i * 4]! * page.width, y: segments[i * 4 + 1]! * page.height }
+    const b = { x: segments[i * 4 + 2]! * page.width, y: segments[i * 4 + 3]! * page.height }
+    const last = ring[ring.length - 1]
+    if (last && Math.hypot(last.x - a.x, last.y - a.y) > 1e-3) close()
+    if (!ring.length) ring.push(a)
+    ring.push(b)
+    if (Math.hypot(b.x - ring[0]!.x, b.y - ring[0]!.y) < 1e-3) { ring.pop(); close() }
+  }
+  close()
+  return out
+}
+
 function meets(g: Group, h: Group, tol: number): boolean {
   if (g === h) return true
   if (Math.abs(g.slope - h.slope) > 0.02) return false
@@ -470,6 +599,11 @@ export function checkSide(a: Point, b: Point, scope: Polygon[], P: SheetLines, p
   const mid = { x: a.x + f.u.x * f.L / 2, y: a.y + f.u.y * f.L / 2 }
   const inward = P.inScope({ x: mid.x + f.n.x * 1.5, y: mid.y + f.n.y * 1.5 }) ? 1 : -1
   classify(groups, f, P, inward, f.L)
+  let hb: Group | null = hatchedBand(f, P, band, inward)
+  if (hb) groups.push(hb)
+  const pf = pocheFace(f, P, band, inward)
+  if (pf) groups.push(pf)
+  if (pf && !hb) hb = pf
   pieced(groups, f.L, PIECE_IN * band / BAND_IN)
   const reach = Math.max(f.L, REACH_IN * band / BAND_IN)
   const ok = groups.filter((g) => g.class && BOUNDARY_CLASSES.includes(g.class) && Math.abs(g.off) <= reach)
@@ -494,7 +628,7 @@ export function checkSide(a: Point, b: Point, scope: Polygon[], P: SheetLines, p
   return {
     verdict, why: `${best.class}: ${best.why}; ${Math.round(best.cover * 100)}% of the side`, lines, line: lineOf(f, best),
     matched: { ...asLine(best), gaps },
-    ...(best.class === 'wall face' ? { beyond: 'solid' as const } : {}),
+    ...(best.class === 'wall face' || (hb && Math.abs(hb.off - best.off) <= SOLID_IN * band / BAND_IN) ? { beyond: 'solid' as const } : {}),
   }
 }
 

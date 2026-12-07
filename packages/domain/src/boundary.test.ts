@@ -67,3 +67,30 @@ describe('a traced side checked against the architect\'s lines', () => {
     expect(all.every((c) => c.verdict === 'verified')).toBe(true)
   })
 })
+
+describe('hatched bands and poché are walls', () => {
+  /** Top wall drawn only as a 6"-wide band of short diagonal hatch strokes, y = -6..0, at 1 pt per inch. */
+  function hatched(): PenSeg[] {
+    const s: PenSeg[] = []
+    for (let x = 0; x < 400; x += 1.5) s.push(seg(x, -0.5, x + 2, -5.5, 0.18))
+    for (let x = 24; x < 400; x += 24) s.push(seg(x, 0.5, x, 200))
+    s.push(seg(-40, 300, 440, 300, 0.7)); s.push(seg(-40, 310, 440, 310, 0.7))
+    return s
+  }
+  it('the side finds the band\'s face toward the ceiling, not the estimator\'s line in the hatch', () => {
+    const P = new SheetLines(hatched())
+    const sc = [[{ x: 0, y: -4 }, { x: 400, y: -4 }, { x: 400, y: 200 }, { x: 0, y: 200 }]]
+    const c = checkSide({ x: 0, y: -4 }, { x: 400, y: -4 }, sc, P, 1)
+    expect(c.lines.some((l) => l.class === 'wall face' && l.pen === 'hatch')).toBe(true)
+    expect(c.verdict).not.toBe('none')
+    expect(c.beyond).toBe('solid')
+  })
+  it('a solid fill just beyond a side is its wall face', () => {
+    const pier = [{ x: 100, y: -12 }, { x: 160, y: -12 }, { x: 160, y: 0 }, { x: 100, y: 0 }]
+    const P = new SheetLines([seg(-40, 300, 440, 300, 0.7)], [], 24, [pier])
+    const sc = [[{ x: 100, y: 0 }, { x: 160, y: 0 }, { x: 160, y: 100 }, { x: 100, y: 100 }]]
+    const c = checkSide({ x: 100, y: 0.2 }, { x: 160, y: 0.2 }, sc, P, 1)
+    expect(c.verdict).toBe('verified')
+    expect(c.matched!.pen).toBe('solid')
+  })
+})

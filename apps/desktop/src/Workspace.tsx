@@ -18,7 +18,7 @@ import {
   canonicalProductType, scopeDefaultDirectionFrom as scopeDirectionOf, formatFeetInches,
   editableMeasures, measureHelp, readString, unitDisplayText, readBool, alignSeamsOf, cassettePieceList,
   deviceLocations, factoryCutPieces, perimeterTrimLengthFeet, resolveScaleForRings, type FactoryCut,
-  checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat,
+  checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat, solidsFromFlat,
   PATTERN_RECIPE_KEY, PATTERN_FORMAT, checkPatternRecipe, recipeErrorLine, productLabelFor, scopeProductLabel, readPatternRecipe, builtInAsRecipe,
   approvePatternRecipe, approvePatternLayer, removePatternLayer,
   PRIMITIVE_KEY, checkPrimitiveDefinition, readScopePrimitive, resolveValues, GENERATORS, describeGenerator, PRIMITIVE_EXAMPLES,
@@ -8282,7 +8282,7 @@ export default function Workspace({
             const g = await v.requestGeometry(ap.index, { clip, priority: PRIORITY_THUMBNAIL, maxSegments: 200_000 })
             if (!g.widths || !g.pens) return { error: 'this PDF reader gives no line weights or colours, so lines cannot be told apart' }
             const words = wordsOnPage(pt, clip).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
-            const P = new SheetLines(penSegsFromFlat(g.segments, g.widths, g.pens, ap.size), words)
+            const P = new SheetLines(penSegsFromFlat(g.segments, g.widths, g.pens, ap.size), words, 24, solidsFromFlat(g.segments, g.pens, ap.size))
             const sides = checkSides(m.rings.map((r) => r.map((p) => ({ x: p.x * W, y: p.y * H }))), P, ppi)
             const n = (p: { x: number; y: number }) => ({ x: Math.round((p.x / W) * 1e5) / 1e5, y: Math.round((p.y / H) * 1e5) / 1e5 })
             for (const s of sides) {

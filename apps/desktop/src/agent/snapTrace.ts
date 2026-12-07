@@ -102,13 +102,15 @@ export function ringsAreaPoints(rings: ReadonlyArray<ReadonlyArray<Pt>>, page: {
 /**
  * Only the strokes a ceiling edge can be on, flat as `snapToLinework` takes
  * them: not dashed (overhead, hidden, a grid), not a coloured mark-up, not a
- * solid's outline, not the notes pen (leaders, tags). The submittal judges a
- * side by the same pens (domain boundary.ts).
+ * solid's outline, not the notes pen (leaders, tags), and not a hatch stroke
+ * (6 pt or shorter, other than the wall pen): a corner in a hatched wall band
+ * goes to the band's face, found by check_edges, not to the nearest stroke.
+ * The submittal judges a side by the same pens (domain boundary.ts).
  */
 export function snappableFlat(flat: Float32Array, widths: Float32Array, pens: Uint32Array, page: { width: number; height: number }): Float32Array {
   const segs = penSegsFromFlat(flat, widths, pens, page)
   const P = new SheetLines(segs)
   const out: number[] = []
-  for (const s of segs) if (snappable(s, P)) out.push(s.x1 / page.width, s.y1 / page.height, s.x2 / page.width, s.y2 / page.height)
+  for (const s of segs) if (snappable(s, P) && (Math.hypot(s.x2 - s.x1, s.y2 - s.y1) > 6 || Math.round(s.w * 100) / 100 === P.pens.wall)) out.push(s.x1 / page.width, s.y1 / page.height, s.x2 / page.width, s.y2 / page.height)
   return new Float32Array(out)
 }
