@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.157 — 2026-12-07
+
+### Tabs
+
+- **The +N button at the end of the tabs opens again.** With more PDFs open than fit, clicking **+3** (or whatever the count is) showed nothing, so the PDFs behind it could not be reached. It now drops a list of the hidden PDFs under the button: click one to switch to it, or its X to close it. Escape or a click elsewhere closes the list.
+
 ## 0.3.156 — 2026-12-04
 
 ### Sheet names in an AI app's takeoff pictures

@@ -8,6 +8,7 @@
  * that second row costs the axis there is least of. One row won.
  */
 import { useDismiss } from './dismiss.js'
+import { useClampedPopover } from './popover.js'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { AppMark } from '../brand/AppMark.js'
 import {
@@ -473,7 +474,16 @@ export function DocumentTabStrip({
   /** Open this document in a context window — a second view, side by side. */
   onPopOut?: (id: string) => void
 }) {
-  const [overflowOpen, setOverflowOpen] = useState(false)
+  /*
+   * The `+N` menu is FIXED under its button, for the same reason as the tab
+   * menu below: the strip clips its overflow, so a menu absolute inside it was
+   * cut to nothing. The button opened an invisible menu and a click-catching
+   * veil, and the next click only closed them, so `+N` looked dead (Aaron,
+   * 2026-12-07: "I can't click the +3").
+   */
+  const [overflow, setOverflow] = useState<{ right: number; top: number } | null>(null)
+  const overflowRef = useDismiss(overflow !== null, () => setOverflow(null))
+  const clamp = useClampedPopover<HTMLDivElement>(overflow !== null)
   /*
    * The tab menu is FIXED to where the pointer was, not absolute inside the
    * tab: the strip clips its overflow — that is what keeps tabs from spilling
@@ -608,6 +618,39 @@ export function DocumentTabStrip({
         )}
       </div>
     )}
+    {overflow !== null && hidden.length > 0 && (
+      <>
+        <div className="menuveil" onClick={() => setOverflow(null)} />
+        <div
+          className="tabmenu"
+          role="menu"
+          aria-label="More documents"
+          ref={(el) => { overflowRef.current = el; clamp.ref.current = el }}
+          style={{ right: overflow.right, top: overflow.top, ...clamp.style }}
+        >
+          {hidden.map((t) => (
+            <div key={t.id} className="tabmenurow">
+              <button
+                className="grow"
+                role="menuitem"
+                title={t.relativePath}
+                onClick={() => { setOverflow(null); onSelect(t.id) }}
+              >
+                <Glyph icon={FileText} role="inline" />
+                <span className="tabname">{t.name}</span>
+              </button>
+              {onClose && (
+                <button
+                  className="tabclose"
+                  aria-label={`Close ${t.name}`}
+                  onClick={() => onClose(t.id)}
+                ><Glyph icon={X} role="small" /></button>
+              )}
+            </div>
+          ))}
+        </div>
+      </>
+    )}
     <div className="tabstrip" role="tablist" ref={stripRef} data-tauri-drag-region>
       {tabs.map(tab)}
 
@@ -616,38 +659,17 @@ export function DocumentTabStrip({
           <button
             className="tabmore"
             aria-haspopup="menu"
-            aria-expanded={overflowOpen}
+            aria-expanded={overflow !== null}
             title={`${hidden.length} more document${hidden.length === 1 ? '' : 's'}`}
-            onClick={() => setOverflowOpen((v) => !v)}
+            onClick={(e) => {
+              if (overflow !== null) { setOverflow(null); return }
+              const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+              setOverflow({ right: window.innerWidth - r.right, top: r.bottom })
+            }}
           >
             <Glyph icon={Ellipsis} role="inline" />
             <span>+{hidden.length}</span>
           </button>
-          {overflowOpen && (
-            <>
-              <div className="menuveil" onClick={() => setOverflowOpen(false)} />
-              <div className="tabmenu" role="menu">
-                {hidden.map((t) => (
-                  <div key={t.id} className="tabmenurow">
-                    <button
-                      className="grow"
-                      onClick={() => { onSelect(t.id); setOverflowOpen(false) }}
-                    >
-                      <Glyph icon={FileText} role="inline" />
-                      <span className="tabname">{t.name}</span>
-                    </button>
-                    {onClose && (
-                      <button
-                        className="tabclose"
-                        aria-label={`Close ${t.name}`}
-                        onClick={() => onClose(t.id)}
-                      ><Glyph icon={X} role="small" /></button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
         </div>
       )}
 
