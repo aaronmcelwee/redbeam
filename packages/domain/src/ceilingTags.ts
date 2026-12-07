@@ -97,3 +97,32 @@ export function checkTags(areas: readonly TagArea[], tags: readonly CeilingTag[]
   }
   return flags
 }
+
+/**
+ * Tags given for a sheet with no text: a flattened PDF whose letters are drawn
+ * as shapes (Metcon A-121). Whoever read the sheet, an agent from a picture or
+ * a person, writes each tag of a scope with where it sits; they then count as
+ * the sheet's own tags. After the submittal pipeline's `<pdf>.tags.json`
+ * sidecar (pdfgate page.given_tags). Kept in the scope's specifications by
+ * page id, points normalized [0,1], y down.
+ */
+export const GIVEN_TAGS_KEY = 'givenTags'
+export interface GivenTag { x: number; y: number; height?: string }
+
+export function givenTagsFrom(specs: Readonly<Record<string, unknown>>, pageId: string): GivenTag[] {
+  const all = specs[GIVEN_TAGS_KEY]
+  if (all === null || typeof all !== 'object') return []
+  const raw = (all as Record<string, unknown>)[pageId]
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((t): GivenTag[] => {
+    if (t === null || typeof t !== 'object') return []
+    const { x, y, height } = t as Record<string, unknown>
+    if (typeof x !== 'number' || typeof y !== 'number' || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return []
+    return [{ x, y, ...(typeof height === 'string' && height.trim() ? { height: height.trim() } : {}) }]
+  })
+}
+
+/** A sheet with plenty of drawing and next to no words has its text flattened into shapes. */
+export function textFlattened(wordCount: number, segmentCount: number): boolean {
+  return wordCount < 10 && segmentCount > 2000
+}

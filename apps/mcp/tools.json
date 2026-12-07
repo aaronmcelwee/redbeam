@@ -144,7 +144,8 @@
     "redbeam_snap_curves": "invoke_ui_action",
     "redbeam_verify_scale": "invoke_ui_action",
     "redbeam_edge_details": "invoke_ui_action",
-    "redbeam_trace_from_tag": "invoke_ui_action"
+    "redbeam_trace_from_tag": "invoke_ui_action",
+    "redbeam_give_tags": "invoke_ui_action"
   },
   "actionOf": {
     "redbeam_get_bom": "get_bom",
@@ -238,7 +239,8 @@
     "redbeam_snap_curves": "snap_curves",
     "redbeam_verify_scale": "verify_scale",
     "redbeam_edge_details": "edge_details",
-    "redbeam_trace_from_tag": "trace_from_tag"
+    "redbeam_trace_from_tag": "trace_from_tag",
+    "redbeam_give_tags": "give_tags"
   },
   "tools": [
     {
@@ -864,6 +866,24 @@
           },
           "create": {
             "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "redbeam_give_tags",
+      "description": "For a sheet whose letters are drawn as shapes (no text): where each of a scope's tags sits, read from a screenshot. check_tags and trace_from_tag then count them. [] clears.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scopeId": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "tags": {
+            "type": "array"
           }
         }
       }
@@ -3611,7 +3631,8 @@
               "snap_curves",
               "verify_scale",
               "edge_details",
-              "trace_from_tag"
+              "trace_from_tag",
+              "give_tags"
             ]
           },
           "tool": {
@@ -4369,6 +4390,9 @@
           },
           "condition": {
             "type": "string"
+          },
+          "tags": {
+            "type": "array"
           }
         },
         "required": [

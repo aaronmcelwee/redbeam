@@ -37,3 +37,15 @@ describe('tag check', () => {
     expect(checkTags([{ id: 'z', code: 'CL99', rings: rect(0, 0, 10, 10) }], tags, FPP)).toEqual([])
   })
 })
+
+describe('tags given for a flattened sheet', () => {
+  it('reads only well-formed tags of the page', async () => {
+    const { givenTagsFrom, textFlattened } = await import('./ceilingTags.js')
+    const specs = { givenTags: { p1: [{ x: 0.2, y: 0.3, height: " 9'-0\" " }, { x: 2, y: 0.1 }, { x: 0.5 }, null], p2: [{ x: 0.1, y: 0.1 }] } }
+    expect(givenTagsFrom(specs, 'p1')).toEqual([{ x: 0.2, y: 0.3, height: "9'-0\"" }])
+    expect(givenTagsFrom(specs, 'p3')).toEqual([])
+    expect(givenTagsFrom({}, 'p1')).toEqual([])
+    expect(textFlattened(3, 50_000)).toBe(true)
+    expect(textFlattened(400, 50_000)).toBe(false)
+  })
+})

@@ -18,7 +18,7 @@ import {
   canonicalProductType, scopeDefaultDirectionFrom as scopeDirectionOf, formatFeetInches,
   editableMeasures, measureHelp, readString, unitDisplayText, readBool, alignSeamsOf, cassettePieceList,
   deviceLocations, factoryCutPieces, perimeterTrimLengthFeet, resolveScaleForRings, type FactoryCut,
-  checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat, solidsFromFlat, ceilingTags, checkTags, scopeCode,
+  checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat, solidsFromFlat, ceilingTags, checkTags, scopeCode, givenTagsFrom, textFlattened, GIVEN_TAGS_KEY, type CeilingTag,
   drawnArcs, snapCurve, DRAWN_ARC_MIN_R_IN, SNAP_TOL_IN, gridBubbles, checkedPairs, gridScale, tileScale, sheetPens, SCALE_TOL, matchPreset, withoutSymbols,
   Ink, areaSides, sectionMarks, ownSheet, readDetail, proposeEdges, uncovered, type EdgeMark, type LikeSuggestion, type FoundDetail,
   PATTERN_RECIPE_KEY, PATTERN_FORMAT, checkPatternRecipe, recipeErrorLine, productLabelFor, scopeProductLabel, readPatternRecipe, builtInAsRecipe,
@@ -7042,6 +7042,12 @@ export default function Workspace({
    */
   const guestScopeRef = useRef(new Map<string, string>())
   /** The scope a call means when it names none: the active one in a tab its caller drives, its own otherwise. */
+  /** Tags given for a sheet with no text (give_tags), of every scope whose label carries a code, in page points. */
+  const givenSheetTags = (pageId: string, W: number, H: number): CeilingTag[] =>
+    scopesRef.current.flatMap((sc) => {
+      const code = scopeCode(sc.label)
+      return code === null ? [] : givenTagsFrom(sc.specifications, pageId).map((t) => ({ code, at: { x: t.x * W, y: t.y * H }, ...(t.height ? { height: t.height } : {}) }))
+    })
   const agentScope = (): string | null => {
     const ctx = agentCtxRef.current
     if (ctx.agent == null) return activeScopeRef.current
@@ -8470,7 +8476,7 @@ export default function Workspace({
           const W = ap.size.width, H = ap.size.height, ft = 1 / fpp
           const pt = v.getText(ap.index) ?? await v.requestText(ap.index, { priority: PRIORITY_THUMBNAIL })
           const words = wordsOnPage(pt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
-          const tags = ceilingTags(words, fpp, 1)
+          const tags = [...ceilingTags(words, fpp, 1), ...givenSheetTags(ap.id, W, H)]
           const mine = tags.filter((t) => t.code === code), others = tags.filter((t) => t.code !== code)
           if (!mine.length) return { error: `no ${code} tag on this sheet (a code with a height under it)` }
           type Ring = Array<{ x: number; y: number }>
@@ -8538,6 +8544,28 @@ export default function Workspace({
           }
           return { bays: out, totalSquareFeet: total, refused, why, note: out.length ? 'call again with create:true to place these, then show the person' : 'nothing traced: draw it by hand' }
         }
+        case 'give_tags': {
+          // Tags read off a sheet whose letters are drawn as shapes (Metcon A-121), by an agent from a screenshot or by
+          // a person: they count as the sheet's own tags for check_tags and trace_from_tag (pdfgate page.given_tags).
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          if (ap.size.width === 0) return { error: 'no page is showing' }
+          const id = String(params['scopeId'] ?? agentScope() ?? '')
+          const sc = scopesRef.current.find((x) => x.id === id)
+          if (!sc) return noScope(id)
+          if (scopeCode(sc.label) === null) return { error: `scope "${sc.label}" carries no tag code (e.g. CL05) in its label` }
+          if (!Array.isArray(params['tags'])) return { error: 'give `tags`: [{x, y, height?}] normalized, where each of this scope\'s tags sits; [] clears them' }
+          const tags = (params['tags'] as unknown[]).map((t) => {
+            const o = (t ?? {}) as Record<string, unknown>
+            return { x: Number(o['x']), y: Number(o['y']), ...(typeof o['height'] === 'string' ? { height: o['height'] } : {}) }
+          })
+          if (tags.some((t) => !(t.x >= 0 && t.x <= 1 && t.y >= 0 && t.y <= 1))) return { error: 'each tag needs x and y, normalized [0,1]' }
+          const specs = { ...sc.specifications }
+          const all = { ...(specs[GIVEN_TAGS_KEY] as Record<string, unknown> ?? {}) }
+          if (tags.length) all[ap.id] = tags; else delete all[ap.id]
+          specs[GIVEN_TAGS_KEY] = all
+          await saveScope({ ...sc, specifications: specs })
+          return { scopeId: sc.id, code: scopeCode(sc.label), page: ap.index, tags: givenTagsFrom(specs, ap.id), note: 'check_tags and trace_from_tag now count these as the sheet\'s tags' }
+        }
         case 'check_tags': {
           if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
           const v = viewerRef.current
@@ -8547,7 +8575,9 @@ export default function Workspace({
           const W = ap.size.width, H = ap.size.height
           const pt = v.getText(ap.index) ?? await v.requestText(ap.index, { priority: PRIORITY_THUMBNAIL })
           const words = wordsOnPage(pt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
-          const tags = ceilingTags(words, fpp, 1)
+          const tags = [...ceilingTags(words, fpp, 1), ...givenSheetTags(ap.id, W, H)]
+          let flattened = false
+          if (words.length < 10) { const g = await v.requestGeometry(ap.index, { priority: PRIORITY_THUMBNAIL, maxSegments: 5000 }); flattened = textFlattened(words.length, g.segments.length / 4) }
           const areas = docMarkupsRef.current.filter((m) => m.kind === 'area' && m.pageId === ap.id && m.scopeId !== null).flatMap((m) => {
             const sc = scopesRef.current.find((s) => s.id === m.scopeId)
             const code = sc ? scopeCode(sc.label) : null
@@ -8559,6 +8589,7 @@ export default function Workspace({
             tags: tags.map((t) => ({ code: t.code, at: n(t.at), ...(t.height !== undefined ? { height: t.height } : {}) })),
             flags,
             rule: flags.length === 0 ? 'every area is on its tag and every tag has an area' : 'clear every flag before hand-off',
+            ...(flattened ? { note: 'this sheet\'s letters are drawn as shapes (no text): read its tags from a screenshot and give them with give_tags' } : {}),
           }
         }
         case 'check_edges': {
