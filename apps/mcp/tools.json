@@ -141,7 +141,8 @@
     "redbeam_takeoff_images": "invoke_ui_action",
     "redbeam_check_edges": "invoke_ui_action",
     "redbeam_check_tags": "invoke_ui_action",
-    "redbeam_snap_curves": "invoke_ui_action"
+    "redbeam_snap_curves": "invoke_ui_action",
+    "redbeam_verify_scale": "invoke_ui_action"
   },
   "actionOf": {
     "redbeam_get_bom": "get_bom",
@@ -232,7 +233,8 @@
     "redbeam_takeoff_images": "takeoff_images",
     "redbeam_check_edges": "check_edges",
     "redbeam_check_tags": "check_tags",
-    "redbeam_snap_curves": "snap_curves"
+    "redbeam_snap_curves": "snap_curves",
+    "redbeam_verify_scale": "verify_scale"
   },
   "tools": [
     {
@@ -863,6 +865,21 @@
             "type": "number"
           }
         }
+      }
+    },
+    {
+      "name": "redbeam_verify_scale",
+      "description": "The sheet's set scale against the architect's own numbers: grid dimensions written between bubbles, else the 2' tile grid drawn in the areas. Says how far off and which scale to set; never sets it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
       }
     },
     {
@@ -3529,7 +3546,8 @@
               "takeoff_images",
               "check_edges",
               "check_tags",
-              "snap_curves"
+              "snap_curves",
+              "verify_scale"
             ]
           },
           "tool": {

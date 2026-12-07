@@ -19,7 +19,7 @@ import {
   editableMeasures, measureHelp, readString, unitDisplayText, readBool, alignSeamsOf, cassettePieceList,
   deviceLocations, factoryCutPieces, perimeterTrimLengthFeet, resolveScaleForRings, type FactoryCut,
   checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat, solidsFromFlat, ceilingTags, checkTags, scopeCode,
-  drawnArcs, snapCurve, DRAWN_ARC_MIN_R_IN, SNAP_TOL_IN,
+  drawnArcs, snapCurve, DRAWN_ARC_MIN_R_IN, SNAP_TOL_IN, gridBubbles, checkedPairs, gridScale, tileScale, sheetPens, SCALE_TOL, matchPreset,
   PATTERN_RECIPE_KEY, PATTERN_FORMAT, checkPatternRecipe, recipeErrorLine, productLabelFor, scopeProductLabel, readPatternRecipe, builtInAsRecipe,
   approvePatternRecipe, approvePatternLayer, removePatternLayer,
   PRIMITIVE_KEY, checkPrimitiveDefinition, readScopePrimitive, resolveValues, GENERATORS, describeGenerator, PRIMITIVE_EXAMPLES,
@@ -8308,6 +8308,46 @@ export default function Workspace({
             areas, applied,
             rule: applied ? 'each curve now sits on the architect\'s arc; undo puts the clicks back'
               : edits.length > 0 ? 'call again with apply: true to put these curves on the architect\'s arcs' : 'no clicked curve sits near a drawn arc',
+          }
+        }
+        case 'verify_scale': {
+          // The sheet's scale against the architect's own numbers (maxxit-submittals pdfplan grid_scale, tile_scale): the
+          // grid dimensions written between bubbles, else the 2' tile grid drawn inside the areas. Reports; never sets.
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          const v = viewerRef.current
+          if (!v || ap.size.width === 0) return { error: 'no page is showing' }
+          const W = ap.size.width, H = ap.size.height, fpp = ap.feetPerPoint
+          const set = fpp !== null && fpp > 0 ? 12 * fpp : null
+          const pt = v.getText(ap.index) ?? await v.requestText(ap.index, { priority: PRIORITY_THUMBNAIL })
+          const words = wordsOnPage(pt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
+          const g = await v.requestGeometry(ap.index, { priority: PRIORITY_THUMBNAIL })
+          if (!g.widths || !g.pens) return { error: 'this PDF reader gives no line weights or colours, so lines cannot be told apart' }
+          const segs = penSegsFromFlat(g.segments, g.widths, g.pens, ap.size)
+          const bubbles = gridBubbles(segs, words)
+          const pairs = checkedPairs(bubbles, words)
+          const grid = gridScale(pairs)
+          const asScale = (inPerPt: number) => ({ feetPerPoint: inPerPt / 12, label: scaleLabel(inPerPt / 12), presetId: matchPreset(inPerPt / 12)?.id ?? null })
+          const off = (inPerPt: number) => (set === null ? null : Math.round((set / inPerPt - 1) * 10000) / 100)
+          let tiles: ReturnType<typeof tileScale> = null
+          if (grid === null && set !== null) {
+            const pens = sheetPens(segs)
+            const regions = docMarkupsRef.current.filter((m) => m.kind === 'area' && m.pageId === ap.id).flatMap((m) => m.rings.slice(0, 1).map((r) => r.map((p) => ({ x: p.x * W, y: p.y * H }))))
+            if (pens.ceiling !== null && regions.length > 0) tiles = tileScale(segs, pens.ceiling, regions, set)
+          }
+          const by = grid !== null ? 'grid dimensions' : tiles !== null ? 'tile grid' : null
+          const architect = grid?.inchesPerPoint ?? tiles?.inchesPerPoint ?? null
+          const errorPercent = architect === null ? null : off(architect)
+          const wrong = errorPercent !== null && (by === 'tile grid' || Math.abs(errorPercent) > SCALE_TOL * 100)
+          return {
+            set: set === null ? null : asScale(set),
+            bubbles: bubbles.length,
+            pairs: pairs.map((q) => ({ between: `${q.a}-${q.b}`, written: q.written, ...asScale(q.inchesPerPoint) })).slice(0, 20),
+            ...(by !== null && architect !== null ? { architect: { by, ...asScale(architect), ...(grid ? { pairsAgreeing: grid.pairs } : {}), ...(tiles ? { gaps: tiles.gaps, tileInches: tiles.tileInches } : {}) } } : {}),
+            ...(errorPercent !== null ? { errorPercent } : {}),
+            verdict: by === null ? 'nothing on this sheet to check the scale against (no grid dimensions between bubbles, no tile grid in the areas)'
+              : set === null ? 'no scale set: the architect\'s numbers give the one above'
+              : wrong ? `the set scale is ${Math.abs(errorPercent!)}% off the architect's ${by}: set the scale above (every length and area changes)`
+              : `the set scale agrees with the architect's ${by}`,
           }
         }
         case 'check_tags': {
