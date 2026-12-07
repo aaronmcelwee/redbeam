@@ -19,7 +19,7 @@ import {
   editableMeasures, measureHelp, readString, unitDisplayText, readBool, alignSeamsOf, cassettePieceList,
   deviceLocations, factoryCutPieces, perimeterTrimLengthFeet, resolveScaleForRings, type FactoryCut,
   checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat, solidsFromFlat, ceilingTags, checkTags, scopeCode,
-  drawnArcs, snapCurve, DRAWN_ARC_MIN_R_IN, SNAP_TOL_IN, gridBubbles, checkedPairs, gridScale, tileScale, sheetPens, SCALE_TOL, matchPreset,
+  drawnArcs, snapCurve, DRAWN_ARC_MIN_R_IN, SNAP_TOL_IN, gridBubbles, checkedPairs, gridScale, tileScale, sheetPens, SCALE_TOL, matchPreset, withoutSymbols,
   PATTERN_RECIPE_KEY, PATTERN_FORMAT, checkPatternRecipe, recipeErrorLine, productLabelFor, scopeProductLabel, readPatternRecipe, builtInAsRecipe,
   approvePatternRecipe, approvePatternLayer, removePatternLayer,
   PRIMITIVE_KEY, checkPrimitiveDefinition, readScopePrimitive, resolveValues, GENERATORS, describeGenerator, PRIMITIVE_EXAMPLES,
@@ -10565,8 +10565,24 @@ export default function Workspace({
           // A gap wider than a third of the field would close the field itself.
           const gapFeet = Number.isFinite(gap) && gap > 0 ? gap
             : Number.isFinite(sizeFeet) && sizeFeet > 0 ? Math.min(3.5, sizeFeet / 6) : null
+          // Door leaves drawn open, small hatched symbols and strokes across the tile grid are not the room's edge
+          // (maxxit-submittals pdfgate _no_leaves, _fills, _grid_dirs): left out of the flood unless symbols: false.
+          let floodSegs: ArrayLike<number> = g.segments
+          let symbolsLeftOut: { leaves: number; fills: number; offGrid: number } | null = null
+          if (fpp !== undefined && fpp > 0 && params['symbols'] !== false) {
+            const W = ap.size.width, H = ap.size.height, n = Math.floor(g.segments.length / 4)
+            const strokes = Array.from({ length: n }, (_, i) => ({ x1: g.segments[i * 4]! * W, y1: g.segments[i * 4 + 1]! * H, x2: g.segments[i * 4 + 2]! * W, y2: g.segments[i * 4 + 3]! * H }))
+            const gridPen = g.widths && g.pens ? sheetPens(penSegsFromFlat(g.segments, g.widths, g.pens, ap.size)).ceiling : null
+            const r = withoutSymbols(strokes, fpp, { ...(g.widths ? { widths: g.widths } : {}), gridPen })
+            if (r.leaves + r.fills + r.offGrid > 0) {
+              const kept: number[] = []
+              for (let i = 0; i < n; i++) if (r.keep[i]) kept.push(g.segments[i * 4]!, g.segments[i * 4 + 1]!, g.segments[i * 4 + 2]!, g.segments[i * 4 + 3]!)
+              floodSegs = Float32Array.from(kept)
+              symbolsLeftOut = { leaves: r.leaves, fills: r.fills, offGrid: r.offGrid }
+            }
+          }
           const result = traceRegion({
-            segments: g.segments, seed: pt, page: { width: ap.size.width, height: ap.size.height },
+            segments: floodSegs, seed: pt, page: { width: ap.size.width, height: ap.size.height },
             options: {
               frameSizePoints: frame,
               ...(fpp !== undefined && fpp > 0 ? { feetPerPoint: fpp } : {}),
@@ -10596,9 +10612,9 @@ export default function Workspace({
               id, documentId: docIdRef.current, pageId: ap.id,
               scopeId, kind: 'area', rings, origin: 'agent', reviewState: 'accepted', content: { source: 'trace' },
             }))
-            return { id, rings, areaSquareFeet: areaSqFt, holes: rings.length - 1 }
+            return { id, rings, areaSquareFeet: areaSqFt, holes: rings.length - 1, ...(symbolsLeftOut ? { symbolsLeftOut } : {}) }
           }
-          return { rings, areaSquareFeet: areaSqFt, holes: rings.length - 1, note: 'pass these rings to create_markup, or call again with create:true' }
+          return { rings, areaSquareFeet: areaSqFt, holes: rings.length - 1, ...(symbolsLeftOut ? { symbolsLeftOut } : {}), note: 'pass these rings to create_markup, or call again with create:true' }
         }
         /*
          * A hatched or patterned field (a slat, baffle or wood ceiling)

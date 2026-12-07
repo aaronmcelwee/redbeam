@@ -1422,7 +1422,7 @@
     },
     {
       "name": "redbeam_trace_area",
-      "description": "The closed boundary around a point inside a field (a hatched ceiling, a room), read from the drawing's own lines, as normalized rings ready for create_markup, with its area. create:true places it as an area. Needs a window. For a hatched or slatted field with no line around it (its edge is where the hatch stops), use redbeam_trace_field.",
+      "description": "The closed boundary around a point inside a field (a hatched ceiling, a room), read from the drawing's own lines, as normalized rings ready for create_markup, with its area. create:true places it as an area. Open door leaves, small hatched symbols and strokes across the tile grid are left out (symbols:false keeps them). Needs a window. For a hatched or slatted field with no line around it (its edge is where the hatch stops), use redbeam_trace_field.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1457,6 +1457,9 @@
           "snap": {
             "type": "boolean",
             "description": "For trace_area: move the outline onto the drawing's own lines. Default true."
+          },
+          "symbols": {
+            "type": "boolean"
           }
         }
       },
@@ -4290,6 +4293,9 @@
           },
           "toleranceInches": {
             "type": "number"
+          },
+          "symbols": {
+            "type": "boolean"
           }
         },
         "required": [
