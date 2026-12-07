@@ -258,7 +258,8 @@ test('the listed tools are lean: no catch-all, short shared inputs, and a size t
   // 136 KB from 0.3.155: takeoff_images, export-grade pictures of the takeoff for an agent's own proposal.
   // 137 KB: check_edges, each side of an area against the architect's lines, as the submittal checks it.
   // 138 KB: check_tags, each area on its own ceiling tag and each tag with an area.
-  assert.ok(bytes < 138_000, `tools/list is ${bytes} bytes`)
+  // 139 KB: snap_curves, clicked curves onto the architect's drawn arcs.
+  assert.ok(bytes < 139_000, `tools/list is ${bytes} bytes`)
 })
 
 test('a batch fills in values from earlier answers', async () => {

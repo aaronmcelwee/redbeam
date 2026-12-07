@@ -19,6 +19,7 @@ import {
   editableMeasures, measureHelp, readString, unitDisplayText, readBool, alignSeamsOf, cassettePieceList,
   deviceLocations, factoryCutPieces, perimeterTrimLengthFeet, resolveScaleForRings, type FactoryCut,
   checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat, solidsFromFlat, ceilingTags, checkTags, scopeCode,
+  drawnArcs, snapCurve, DRAWN_ARC_MIN_R_IN, SNAP_TOL_IN,
   PATTERN_RECIPE_KEY, PATTERN_FORMAT, checkPatternRecipe, recipeErrorLine, productLabelFor, scopeProductLabel, readPatternRecipe, builtInAsRecipe,
   approvePatternRecipe, approvePatternLayer, removePatternLayer,
   PRIMITIVE_KEY, checkPrimitiveDefinition, readScopePrimitive, resolveValues, GENERATORS, describeGenerator, PRIMITIVE_EXAMPLES,
@@ -8263,6 +8264,52 @@ export default function Workspace({
          * tags (a code with a height under it) against the areas of every scope
          * named by such a code. domain ceilingTags.ts.
          */
+        case 'snap_curves': {
+          // Curves follow the architect's arc (maxxit-submittals pdfplan.snap_curve): a curve clicked as facets is put on the
+          // drawn arc's centre and radius, and the sides beside it slide onto its tangents. Reports first; `apply` edits.
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          const v = viewerRef.current
+          if (!v || ap.size.width === 0) return { error: 'no page is showing' }
+          const fpp = ap.feetPerPoint
+          if (fpp === null || !(fpp > 0)) return { error: 'set the sheet\'s scale first: arcs and the snap distance are in inches' }
+          const found = agentAreas(params)
+          if ('error' in found) return found
+          const W = ap.size.width, H = ap.size.height, ppi = 1 / (12 * fpp), pad = 48 * ppi
+          const tol = (Number.isFinite(Number(params['toleranceInches'])) && Number(params['toleranceInches']) > 0 ? Number(params['toleranceInches']) : SNAP_TOL_IN) * ppi
+          const edits: GeometryEdit[] = []
+          const areas: unknown[] = []
+          for (const m of found.areas) {
+            if (m.pageId !== ap.id) continue
+            const all = m.rings.flat()
+            const clip = {
+              x0: Math.max(0, Math.min(...all.map((p) => p.x)) - pad / W), y0: Math.max(0, Math.min(...all.map((p) => p.y)) - pad / H),
+              x1: Math.min(1, Math.max(...all.map((p) => p.x)) + pad / W), y1: Math.min(1, Math.max(...all.map((p) => p.y)) + pad / H),
+            }
+            const g = await v.requestGeometry(ap.index, { clip, priority: PRIORITY_THUMBNAIL, maxSegments: 200_000 })
+            const segs: Array<[{ x: number; y: number }, { x: number; y: number }]> = []
+            for (let i = 0; i * 4 + 3 < g.segments.length; i++) {
+              if (g.pens && (g.pens[i]! & (1 << 25))) continue
+              segs.push([{ x: g.segments[i * 4]! * W, y: g.segments[i * 4 + 1]! * H }, { x: g.segments[i * 4 + 2]! * W, y: g.segments[i * 4 + 3]! * H }])
+            }
+            const drawn = drawnArcs(segs, DRAWN_ARC_MIN_R_IN * ppi)
+            const arcs: unknown[] = []
+            const after = m.rings.map((r) => {
+              const out = snapCurve(r.map((p) => ({ x: p.x * W, y: p.y * H })), drawn, tol)
+              for (const a of out.arcs) arcs.push({ radiusInches: Math.round((a.r / ppi) * 10) / 10, sweepDegrees: Math.round(Math.abs(a.sweepDeg) * 10) / 10, lengthFeet: Math.round(a.length * fpp * 100) / 100 })
+              return out.points.map((p) => ({ x: p.x / W, y: p.y / H }))
+            })
+            const changed = arcs.length > 0 && JSON.stringify(after) !== JSON.stringify(m.rings)
+            if (changed) edits.push({ id: m.id, before: m.rings, after })
+            areas.push({ markupId: m.id, drawnArcsNearby: drawn.length, arcs, changed })
+          }
+          const applied = params['apply'] === true && edits.length > 0
+          if (applied) { const c = editsCommand(edits, 'curves on the architect\'s arc', 'agent'); if (c) await runCommand(c) }
+          return {
+            areas, applied,
+            rule: applied ? 'each curve now sits on the architect\'s arc; undo puts the clicks back'
+              : edits.length > 0 ? 'call again with apply: true to put these curves on the architect\'s arcs' : 'no clicked curve sits near a drawn arc',
+          }
+        }
         case 'check_tags': {
           if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
           const v = viewerRef.current
