@@ -139,7 +139,8 @@
     "redbeam_delete_scope": "invoke_ui_action",
     "redbeam_sort_bluebeam_markups": "invoke_ui_action",
     "redbeam_takeoff_images": "invoke_ui_action",
-    "redbeam_check_edges": "invoke_ui_action"
+    "redbeam_check_edges": "invoke_ui_action",
+    "redbeam_check_tags": "invoke_ui_action"
   },
   "actionOf": {
     "redbeam_get_bom": "get_bom",
@@ -228,7 +229,8 @@
     "redbeam_delete_scope": "delete_scope",
     "redbeam_sort_bluebeam_markups": "sort_bluebeam_markups",
     "redbeam_takeoff_images": "takeoff_images",
-    "redbeam_check_edges": "check_edges"
+    "redbeam_check_edges": "check_edges",
+    "redbeam_check_tags": "check_tags"
   },
   "tools": [
     {
@@ -818,6 +820,21 @@
           },
           "show": {
             "type": "boolean"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "redbeam_check_tags",
+      "description": "The sheet's ceiling tags (a code with a height under it) against the areas: flags an area with no tag of its scope within 10 ft, a tag with no area, and another scope's tag inside an area. Clear every flag before hand-off.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer"
           }
         }
       },
@@ -3487,7 +3504,8 @@
               "list_primitives",
               "describe_primitive",
               "takeoff_images",
-              "check_edges"
+              "check_edges",
+              "check_tags"
             ]
           },
           "tool": {

@@ -18,7 +18,7 @@ import {
   canonicalProductType, scopeDefaultDirectionFrom as scopeDirectionOf, formatFeetInches,
   editableMeasures, measureHelp, readString, unitDisplayText, readBool, alignSeamsOf, cassettePieceList,
   deviceLocations, factoryCutPieces, perimeterTrimLengthFeet, resolveScaleForRings, type FactoryCut,
-  checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat, solidsFromFlat,
+  checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat, solidsFromFlat, ceilingTags, checkTags, scopeCode,
   PATTERN_RECIPE_KEY, PATTERN_FORMAT, checkPatternRecipe, recipeErrorLine, productLabelFor, scopeProductLabel, readPatternRecipe, builtInAsRecipe,
   approvePatternRecipe, approvePatternLayer, removePatternLayer,
   PRIMITIVE_KEY, checkPrimitiveDefinition, readScopePrimitive, resolveValues, GENERATORS, describeGenerator, PRIMITIVE_EXAMPLES,
@@ -8258,6 +8258,34 @@ export default function Workspace({
          * sits on a boundary line (a wall face, where the ceiling pattern ends,
          * a ceiling edge, glazing), red anywhere else, with where the line is.
          */
+        /*
+         * Each area on its own tag, each tag with an area: the sheet's ceiling
+         * tags (a code with a height under it) against the areas of every scope
+         * named by such a code. domain ceilingTags.ts.
+         */
+        case 'check_tags': {
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          const v = viewerRef.current
+          if (!v || ap.size.width === 0) return { error: 'no page is showing' }
+          const fpp = ap.feetPerPoint
+          if (fpp === null || !(fpp > 0)) return { error: 'set the sheet\'s scale first: tags are matched within 10 ft' }
+          const W = ap.size.width, H = ap.size.height
+          const pt = v.getText(ap.index) ?? await v.requestText(ap.index, { priority: PRIORITY_THUMBNAIL })
+          const words = wordsOnPage(pt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
+          const tags = ceilingTags(words, fpp, 1)
+          const areas = docMarkupsRef.current.filter((m) => m.kind === 'area' && m.pageId === ap.id && m.scopeId !== null).flatMap((m) => {
+            const sc = scopesRef.current.find((s) => s.id === m.scopeId)
+            const code = sc ? scopeCode(sc.label) : null
+            return code === null ? [] : [{ id: m.id, code, rings: m.rings.map((r) => r.map((p) => ({ x: p.x * W, y: p.y * H }))) }]
+          })
+          const n = (p: { x: number; y: number }) => ({ x: Math.round((p.x / W) * 1e4) / 1e4, y: Math.round((p.y / H) * 1e4) / 1e4 })
+          const flags = checkTags(areas, tags, fpp).map((f) => ('at' in f ? { ...f, at: n(f.at) } : f))
+          return {
+            tags: tags.map((t) => ({ code: t.code, at: n(t.at), ...(t.height !== undefined ? { height: t.height } : {}) })),
+            flags,
+            rule: flags.length === 0 ? 'every area is on its tag and every tag has an area' : 'clear every flag before hand-off',
+          }
+        }
         case 'check_edges': {
           if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
           const v = viewerRef.current
