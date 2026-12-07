@@ -261,7 +261,8 @@ test('the listed tools are lean: no catch-all, short shared inputs, and a size t
   // 139 KB: snap_curves, clicked curves onto the architect's drawn arcs.
   // 140 KB: verify_scale, the set scale against grid dimensions and the drawn tile grid.
   // 141 KB: edge_details, each side tied to the section detail its cut crosses.
-  assert.ok(bytes < 141_000, `tools/list is ${bytes} bytes`)
+  // 142 KB: trace_from_tag, a skipped scope traced from the architect's tags.
+  assert.ok(bytes < 142_000, `tools/list is ${bytes} bytes`)
 })
 
 test('a batch fills in values from earlier answers', async () => {

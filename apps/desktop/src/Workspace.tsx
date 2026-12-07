@@ -8454,6 +8454,90 @@ export default function Workspace({
               : open.length ? 'sides still open: suggest a like detail (with why) or ask the person' : 'proposals wait for the person\'s word (confirm)',
           }
         }
+        case 'trace_from_tag': {
+          // A scope the estimator skipped, traced from the architect's own tag (maxxit-submittals gate.from_tag): the
+          // ceiling at each tag of the scope, and every bay of the same pattern within 3 ft that holds no other ceiling's
+          // tag and lines up with it (bays split by light rows, Lexus CL05). Reports; create: true places the areas.
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          const v = viewerRef.current
+          if (!v || ap.size.width === 0) return { error: 'no page is showing' }
+          const fpp = ap.feetPerPoint
+          if (fpp === null || !(fpp > 0)) return { error: 'set the sheet\'s scale first: bays are joined within 3 ft' }
+          const scopeId = typeof params['scopeId'] === 'string' ? params['scopeId'] : agentScope()
+          const sc = scopesRef.current.find((x) => x.id === scopeId)
+          const code = sc ? scopeCode(sc.label) : null
+          if (!sc || code === null) return { error: 'name the scope (scopeId) whose label carries its tag code, e.g. CL05' }
+          const W = ap.size.width, H = ap.size.height, ft = 1 / fpp
+          const pt = v.getText(ap.index) ?? await v.requestText(ap.index, { priority: PRIORITY_THUMBNAIL })
+          const words = wordsOnPage(pt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
+          const tags = ceilingTags(words, fpp, 1)
+          const mine = tags.filter((t) => t.code === code), others = tags.filter((t) => t.code !== code)
+          if (!mine.length) return { error: `no ${code} tag on this sheet (a code with a height under it)` }
+          type Ring = Array<{ x: number; y: number }>
+          const toPt = (r: Ring) => r.map((q) => ({ x: q.x * W, y: q.y * H }))
+          const inside = (q: { x: number; y: number }, rings: Ring[]) => pointInRegion(q, rings)
+          const held = docMarkupsRef.current.filter((m) => m.kind === 'area' && m.pageId === ap.id && m.scopeId === sc.id).map((m) => m.rings.map(toPt))
+          const kept: Array<{ rings: Ring[]; sf: number; from: string }> = []
+          const refused: Array<{ at: { x: number; y: number }; why: string }> = []
+          let traces = 0
+          const traceAt = async (q: { x: number; y: number }): Promise<{ rings: Ring[]; sf: number } | null> => {
+            if (traces >= 40) return null
+            traces++
+            const n = { x: q.x / W, y: q.y / H }, half = 60 * ft
+            const rect = { x0: Math.max(0, (q.x - half) / W), y0: Math.max(0, (q.y - half) / H), x1: Math.min(1, (q.x + half) / W), y1: Math.min(1, (q.y + half) / H) }
+            const tf = await invokeAction('trace_field', { point: n, rect })
+            const fields = Array.isArray(tf['fields']) ? tf['fields'] as Array<{ rings: Ring[]; areaSquareFeet: number | null }> : []
+            const f = fields.find((x) => inside(q, x.rings.map(toPt)))
+            if (f) return { rings: f.rings.map(toPt), sf: f.areaSquareFeet ?? 0 }
+            const ta = await invokeAction('trace_area', { point: n, sizeFeet: 40 })
+            return Array.isArray(ta['rings']) ? { rings: (ta['rings'] as Ring[]).map(toPt), sf: Number(ta['areaSquareFeet'] ?? 0) } : null
+          }
+          const otherIn = (rings: Ring[]) => others.find((o) => inside(o.at, rings))
+          for (const tag of mine) {
+            if (held.some((r) => inside(tag.at, r)) || kept.some((k) => inside(tag.at, k.rings))) continue
+            const got = await traceAt(tag.at)
+            if (!got) { refused.push({ at: tag.at, why: 'no pattern or closed room at this tag' }); continue }
+            const o = otherIn(got.rings)
+            if (o) { refused.push({ at: tag.at, why: `the ceiling traced here also holds a ${o.code} tag: draw the wall between by hand` }); continue }
+            kept.push({ ...got, from: 'tag' })
+            // Grow across light rows: past each side, the next bay of the pattern that lines up with this one.
+            for (let k = kept.length - 1; k < kept.length; k++) {
+              const ring = kept[k]!.rings[0]!
+              for (let i = 0; i < ring.length; i++) {
+                const a = ring[i]!, b = ring[(i + 1) % ring.length]!, L = Math.hypot(b.x - a.x, b.y - a.y)
+                if (L < 4 * ft) continue
+                const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }
+                let nrm = { x: -u.y, y: u.x }
+                const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+                if (inside({ x: mid.x + nrm.x * 0.5 * ft, y: mid.y + nrm.y * 0.5 * ft }, kept[k]!.rings)) nrm = { x: -nrm.x, y: -nrm.y }
+                for (let d = 0.75; d <= 3; d += 0.75) {
+                  const q = { x: mid.x + nrm.x * d * ft, y: mid.y + nrm.y * d * ft }
+                  if (kept.some((x) => inside(q, x.rings)) || held.some((r) => inside(q, r))) break
+                  if (tags.some((t) => Math.hypot(t.at.x - q.x, t.at.y - q.y) < 1.5 * ft)) continue
+                  const nb = await traceAt(q)
+                  if (!nb || nb.sf < 4 || otherIn(nb.rings)) continue
+                  // Lines up: its extent along this side ends where this side does, within 6 in.
+                  const along = nb.rings[0]!.filter((p) => Math.abs((p.x - a.x) * nrm.x + (p.y - a.y) * nrm.y) <= 3.5 * ft).map((p) => (p.x - a.x) * u.x + (p.y - a.y) * u.y)
+                  if (along.length < 2 || Math.abs(Math.min(...along)) > 0.5 * ft || Math.abs(Math.max(...along) - L) > 0.5 * ft) continue
+                  kept.push({ ...nb, from: 'grown' })
+                  break
+                }
+                if (traces >= 40) break
+              }
+            }
+          }
+          const r5 = (x: number) => Math.round(x * 1e5) / 1e5
+          const out = kept.map((k) => ({ rings: k.rings.map((r) => r.map((q) => ({ x: r5(q.x / W), y: r5(q.y / H) }))), areaSquareFeet: Math.round(k.sf * 100) / 100, from: k.from }))
+          const total = Math.round(out.reduce((n, k) => n + k.areaSquareFeet, 0))
+          const why = `no estimator takeoff: ${code} traced from the architect's pattern at its ${mine.length} ${mine.length === 1 ? 'tag' : 'tags'}, ${out.length} ${out.length === 1 ? 'bay' : 'bays'}, ${total.toLocaleString('en-US')} sf: confirm`
+          if (params['create'] === true && out.length) {
+            const ids = out.map(() => uid())
+            const cmds = out.map((k, i) => cmdCreate({ id: ids[i]!, documentId: docIdRef.current, pageId: ap.id, scopeId: sc.id, kind: 'area', rings: k.rings, origin: 'agent', reviewState: 'accepted', content: { source: 'architect tag', why } }))
+            await runCommand(cmds.length === 1 ? cmds[0]! : cmdBatch(`${code} from its tags`, cmds))
+            return { ids, bays: out, totalSquareFeet: total, refused, why, note: 'placed as areas: show them to the person to confirm, then check_edges' }
+          }
+          return { bays: out, totalSquareFeet: total, refused, why, note: out.length ? 'call again with create:true to place these, then show the person' : 'nothing traced: draw it by hand' }
+        }
         case 'check_tags': {
           if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
           const v = viewerRef.current

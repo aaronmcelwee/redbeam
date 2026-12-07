@@ -143,7 +143,8 @@
     "redbeam_check_tags": "invoke_ui_action",
     "redbeam_snap_curves": "invoke_ui_action",
     "redbeam_verify_scale": "invoke_ui_action",
-    "redbeam_edge_details": "invoke_ui_action"
+    "redbeam_edge_details": "invoke_ui_action",
+    "redbeam_trace_from_tag": "invoke_ui_action"
   },
   "actionOf": {
     "redbeam_get_bom": "get_bom",
@@ -236,7 +237,8 @@
     "redbeam_check_tags": "check_tags",
     "redbeam_snap_curves": "snap_curves",
     "redbeam_verify_scale": "verify_scale",
-    "redbeam_edge_details": "edge_details"
+    "redbeam_edge_details": "edge_details",
+    "redbeam_trace_from_tag": "trace_from_tag"
   },
   "tools": [
     {
@@ -846,6 +848,24 @@
       },
       "annotations": {
         "readOnlyHint": true
+      }
+    },
+    {
+      "name": "redbeam_trace_from_tag",
+      "description": "A scope nobody measured, traced from the architect's tags of its code: the ceiling at each tag and the bays of the same pattern within 3 ft that line up and hold no other tag. create: true places them; the person confirms.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scopeId": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "create": {
+            "type": "boolean"
+          }
+        }
       }
     },
     {
@@ -3590,7 +3610,8 @@
               "check_tags",
               "snap_curves",
               "verify_scale",
-              "edge_details"
+              "edge_details",
+              "trace_from_tag"
             ]
           },
           "tool": {
