@@ -9,6 +9,7 @@
  */
 import { useDismiss } from './dismiss.js'
 import { useClampedPopover } from './popover.js'
+import { visibleTabs } from './tabOverflow.js'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { AppMark } from '../brand/AppMark.js'
 import {
@@ -493,7 +494,7 @@ export function DocumentTabStrip({
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
   const menuRef = useDismiss(menu !== null, () => setMenu(null))
   const stripRef = useRef<HTMLDivElement | null>(null)
-  const [fits, setFits] = useState(tabs.length)
+  const [shown, setShown] = useState<boolean[]>(() => tabs.map(() => true))
 
   /*
    * How many tabs fit at their natural width.
@@ -525,15 +526,8 @@ export function DocumentTabStrip({
       // Space for the `+N` button is only reserved when there is something to
       // put in it; reserving it unconditionally cost a tab at every width.
       const reserve = (onBrowse !== undefined ? ADD_W : 0) + (all.length > 1 ? OVERFLOW_W : 0)
-      const budget = el.clientWidth - reserve
-      let used = 0
-      let n = 0
-      for (const c of all) {
-        used += c.offsetWidth
-        if (used > budget && n > 0) break
-        n++
-      }
-      setFits(Math.max(1, Math.min(all.length, n)))
+      const next = visibleTabs(all.map((c) => c.offsetWidth), el.clientWidth - reserve, tabs.findIndex((t) => t.id === activeId))
+      setShown((prev) => prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next)
     }
     measure()
     const ro = new ResizeObserver(measure)
@@ -542,9 +536,11 @@ export function DocumentTabStrip({
     // the strip is sized against fallback metrics and never re-measured.
     void document.fonts?.ready.then(measure).catch(() => {})
     return () => ro.disconnect()
-  }, [tabs.length])
+    // The active tab always shows, and is wider than the rest, so a switch re-measures.
+  }, [tabs.length, activeId])
 
-  const hidden = tabs.slice(fits)
+  const tucked = (index: number) => shown[index] === false
+  const hidden = tabs.filter((_, i) => tucked(i))
 
   const tab = (t: ShellTab, index: number) => (
     <div
@@ -552,13 +548,13 @@ export function DocumentTabStrip({
       data-tab=""
       role="tab"
       aria-selected={t.id === activeId}
-      aria-hidden={index >= fits}
+      aria-hidden={tucked(index)}
       className={
         `tab${t.id === activeId ? ' active' : ''}` +
         `${t.missing === true ? ' missing' : ''}` +
         // Tucked, not unmounted: it keeps its layout width so the count above
         // can grow back when the window widens.
-        `${index >= fits ? ' tucked' : ''}`
+        `${tucked(index) ? ' tucked' : ''}`
       }
       title={t.missing === true ? `${t.relativePath} — file not found` : t.relativePath}
       onClick={() => onSelect(t.id)}

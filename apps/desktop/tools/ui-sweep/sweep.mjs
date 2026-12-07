@@ -1211,22 +1211,22 @@ const STEPS = [
     await page.keyboard.press('Escape')
     const extra = ['Third set', 'Fourth set', 'Fifth set'].map((n) => `C:\\Jobs\\Sweep\\${n}.pdf`)
     await page.evaluate((f) => { window.__sweepPick = f }, extra)
-    await button(page, 'Open another document').click()
+    await button(page, 'Open another document').filter({ visible: true }).first().click()
     await page.waitForTimeout(4000)
     await page.evaluate(() => { delete window.__sweepPick })
-    const names = await page.locator('[data-tab][role="tab"] .tabname').allTextContents()
+    const names = await page.locator('[data-tab][role="tab"] .tabname').filter({ visible: true }).allTextContents()
     let w = size.width
-    while (await page.locator('.tabmore').count() === 0 && w > 400) {
+    while (await page.locator('.tabmore').filter({ visible: true }).count() === 0 && w > 400) {
       w -= 80
       await page.setViewportSize({ width: w, height: size.height })
       await page.waitForTimeout(150)
     }
-    if (await page.locator('.tabmore').count() === 0) {
+    if (await page.locator('.tabmore').filter({ visible: true }).count() === 0) {
       problems.push(`tab-overflow: no +N button at ${w}px with ${names.length} tabs`)
     } else {
-      const active = async () => page.locator('[data-tab][role="tab"].active .tabname').textContent()
+      const active = async () => page.locator('[data-tab][role="tab"].active .tabname').filter({ visible: true }).first().textContent()
       const before = await active()
-      await page.locator('.tabmore').click()
+      await page.locator('.tabmore').filter({ visible: true }).click()
       await page.waitForTimeout(250)
       const menu = page.getByRole('menu', { name: 'More documents' })
       const row = menu.getByRole('menuitem').first()
@@ -1243,12 +1243,12 @@ const STEPS = [
         const now = await active()
         if (now !== picked || now === before) problems.push(`tab-overflow: picking "${picked}" from +N showed "${now}"`)
       }
-      if (await page.locator('.tabmore').count() > 0) {
-        await page.locator('.tabmore').click()
+      if (await page.locator('.tabmore').filter({ visible: true }).count() > 0) {
+        await page.locator('.tabmore').filter({ visible: true }).click()
         await page.waitForTimeout(200)
         await page.keyboard.press('Escape')
         await page.waitForTimeout(200)
-        if (await page.locator('.tabmenu').count() > 0) problems.push('tab-overflow: Escape left the +N list open')
+        if (await page.locator('.tabmenu').filter({ visible: true }).count() > 0) problems.push('tab-overflow: Escape left the +N list open')
       }
     }
     await page.setViewportSize(size)

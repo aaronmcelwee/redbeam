@@ -9,6 +9,7 @@ All are unsigned; SmartScreen will ask once.
 ### Tabs
 
 - **The +N button at the end of the tabs opens again.** With more PDFs open than fit, clicking **+3** (or whatever the count is) showed nothing, so the PDFs behind it could not be reached. It now drops a list of the hidden PDFs under the button: click one to switch to it, or its X to close it. Escape or a click elsewhere closes the list.
+- **The PDF you switch to always has a tab you can see.** Picking a PDF that was hidden behind +N used to leave it hidden, with no tab lit. Its tab now takes the last place in the strip, and the PDF it pushed out goes behind +N instead.
 
 ## 0.3.156 — 2026-12-04
 
