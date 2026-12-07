@@ -8,6 +8,8 @@
  * that second row costs the axis there is least of. One row won.
  */
 import { useDismiss } from './dismiss.js'
+import { useClampedPopover } from './popover.js'
+import { visibleTabs } from './tabOverflow.js'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { AppMark } from '../brand/AppMark.js'
 import {
@@ -473,7 +475,16 @@ export function DocumentTabStrip({
   /** Open this document in a context window — a second view, side by side. */
   onPopOut?: (id: string) => void
 }) {
-  const [overflowOpen, setOverflowOpen] = useState(false)
+  /*
+   * The `+N` menu is FIXED under its button, for the same reason as the tab
+   * menu below: the strip clips its overflow, so a menu absolute inside it was
+   * cut to nothing. The button opened an invisible menu and a click-catching
+   * veil, and the next click only closed them, so `+N` looked dead (Aaron,
+   * 2026-12-07: "I can't click the +3").
+   */
+  const [overflow, setOverflow] = useState<{ right: number; top: number } | null>(null)
+  const overflowRef = useDismiss(overflow !== null, () => setOverflow(null))
+  const clamp = useClampedPopover<HTMLDivElement>(overflow !== null)
   /*
    * The tab menu is FIXED to where the pointer was, not absolute inside the
    * tab: the strip clips its overflow — that is what keeps tabs from spilling
@@ -483,7 +494,7 @@ export function DocumentTabStrip({
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
   const menuRef = useDismiss(menu !== null, () => setMenu(null))
   const stripRef = useRef<HTMLDivElement | null>(null)
-  const [fits, setFits] = useState(tabs.length)
+  const [shown, setShown] = useState<boolean[]>(() => tabs.map(() => true))
 
   /*
    * How many tabs fit at their natural width.
@@ -515,15 +526,8 @@ export function DocumentTabStrip({
       // Space for the `+N` button is only reserved when there is something to
       // put in it; reserving it unconditionally cost a tab at every width.
       const reserve = (onBrowse !== undefined ? ADD_W : 0) + (all.length > 1 ? OVERFLOW_W : 0)
-      const budget = el.clientWidth - reserve
-      let used = 0
-      let n = 0
-      for (const c of all) {
-        used += c.offsetWidth
-        if (used > budget && n > 0) break
-        n++
-      }
-      setFits(Math.max(1, Math.min(all.length, n)))
+      const next = visibleTabs(all.map((c) => c.offsetWidth), el.clientWidth - reserve, tabs.findIndex((t) => t.id === activeId))
+      setShown((prev) => prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next)
     }
     measure()
     const ro = new ResizeObserver(measure)
@@ -532,9 +536,11 @@ export function DocumentTabStrip({
     // the strip is sized against fallback metrics and never re-measured.
     void document.fonts?.ready.then(measure).catch(() => {})
     return () => ro.disconnect()
-  }, [tabs.length])
+    // The active tab always shows, and is wider than the rest, so a switch re-measures.
+  }, [tabs.length, activeId])
 
-  const hidden = tabs.slice(fits)
+  const tucked = (index: number) => shown[index] === false
+  const hidden = tabs.filter((_, i) => tucked(i))
 
   const tab = (t: ShellTab, index: number) => (
     <div
@@ -542,13 +548,13 @@ export function DocumentTabStrip({
       data-tab=""
       role="tab"
       aria-selected={t.id === activeId}
-      aria-hidden={index >= fits}
+      aria-hidden={tucked(index)}
       className={
         `tab${t.id === activeId ? ' active' : ''}` +
         `${t.missing === true ? ' missing' : ''}` +
         // Tucked, not unmounted: it keeps its layout width so the count above
         // can grow back when the window widens.
-        `${index >= fits ? ' tucked' : ''}`
+        `${tucked(index) ? ' tucked' : ''}`
       }
       title={t.missing === true ? `${t.relativePath} — file not found` : t.relativePath}
       onClick={() => onSelect(t.id)}
@@ -608,6 +614,39 @@ export function DocumentTabStrip({
         )}
       </div>
     )}
+    {overflow !== null && hidden.length > 0 && (
+      <>
+        <div className="menuveil" onClick={() => setOverflow(null)} />
+        <div
+          className="tabmenu"
+          role="menu"
+          aria-label="More documents"
+          ref={(el) => { overflowRef.current = el; clamp.ref.current = el }}
+          style={{ right: overflow.right, top: overflow.top, ...clamp.style }}
+        >
+          {hidden.map((t) => (
+            <div key={t.id} className="tabmenurow">
+              <button
+                className="grow"
+                role="menuitem"
+                title={t.relativePath}
+                onClick={() => { setOverflow(null); onSelect(t.id) }}
+              >
+                <Glyph icon={FileText} role="inline" />
+                <span className="tabname">{t.name}</span>
+              </button>
+              {onClose && (
+                <button
+                  className="tabclose"
+                  aria-label={`Close ${t.name}`}
+                  onClick={() => onClose(t.id)}
+                ><Glyph icon={X} role="small" /></button>
+              )}
+            </div>
+          ))}
+        </div>
+      </>
+    )}
     <div className="tabstrip" role="tablist" ref={stripRef} data-tauri-drag-region>
       {tabs.map(tab)}
 
@@ -616,38 +655,17 @@ export function DocumentTabStrip({
           <button
             className="tabmore"
             aria-haspopup="menu"
-            aria-expanded={overflowOpen}
+            aria-expanded={overflow !== null}
             title={`${hidden.length} more document${hidden.length === 1 ? '' : 's'}`}
-            onClick={() => setOverflowOpen((v) => !v)}
+            onClick={(e) => {
+              if (overflow !== null) { setOverflow(null); return }
+              const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+              setOverflow({ right: window.innerWidth - r.right, top: r.bottom })
+            }}
           >
             <Glyph icon={Ellipsis} role="inline" />
             <span>+{hidden.length}</span>
           </button>
-          {overflowOpen && (
-            <>
-              <div className="menuveil" onClick={() => setOverflowOpen(false)} />
-              <div className="tabmenu" role="menu">
-                {hidden.map((t) => (
-                  <div key={t.id} className="tabmenurow">
-                    <button
-                      className="grow"
-                      onClick={() => { onSelect(t.id); setOverflowOpen(false) }}
-                    >
-                      <Glyph icon={FileText} role="inline" />
-                      <span className="tabname">{t.name}</span>
-                    </button>
-                    {onClose && (
-                      <button
-                        className="tabclose"
-                        aria-label={`Close ${t.name}`}
-                        onClick={() => onClose(t.id)}
-                      ><Glyph icon={X} role="small" /></button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
         </div>
       )}
 

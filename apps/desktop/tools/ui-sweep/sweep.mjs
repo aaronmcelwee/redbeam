@@ -1200,6 +1200,66 @@ const STEPS = [
     () => page.locator('[data-tab][role="tab"]').filter({ visible: true }).first().click({ button: 'right' }),
     '.tabctx', 'the tab menu',
   )],
+  /*
+   * The `+N` overflow (Aaron, 2026-12-07: "I can't click the +3"). Its menu
+   * hung absolute inside the strip, which clips, so it opened invisible.
+   * Squeeze the window until a tab tucks away, open `+N`, and reach it.
+   */
+  ['tab-overflow', async (page) => {
+    const problems = []
+    const size = page.viewportSize()
+    await page.keyboard.press('Escape')
+    const extra = ['Third set', 'Fourth set', 'Fifth set'].map((n) => `C:\\Jobs\\Sweep\\${n}.pdf`)
+    await page.evaluate((f) => { window.__sweepPick = f }, extra)
+    await button(page, 'Open another document').filter({ visible: true }).first().click()
+    await page.waitForTimeout(4000)
+    await page.evaluate(() => { delete window.__sweepPick })
+    const names = await page.locator('[data-tab][role="tab"] .tabname').filter({ visible: true }).allTextContents()
+    let w = size.width
+    while (await page.locator('.tabmore').filter({ visible: true }).count() === 0 && w > 400) {
+      w -= 80
+      await page.setViewportSize({ width: w, height: size.height })
+      await page.waitForTimeout(150)
+    }
+    if (await page.locator('.tabmore').filter({ visible: true }).count() === 0) {
+      problems.push(`tab-overflow: no +N button at ${w}px with ${names.length} tabs`)
+    } else {
+      const active = async () => page.locator('[data-tab][role="tab"].active .tabname').filter({ visible: true }).first().textContent()
+      const before = await active()
+      await page.locator('.tabmore').filter({ visible: true }).click()
+      await page.waitForTimeout(250)
+      const menu = page.getByRole('menu', { name: 'More documents' })
+      const row = menu.getByRole('menuitem').first()
+      const box = await row.boundingBox()
+      if (box === null || box.height < 10) problems.push('tab-overflow: clicking +N shows no list of the hidden PDFs')
+      else {
+        const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[role="menuitem"]') !== null, { x: box.x + box.width / 2, y: box.y + box.height / 2 })
+        if (!hit) problems.push('tab-overflow: something covers the hidden PDFs list')
+        await page.screenshot({ path: join(out, `${shotPrefix}tab-overflow-open.png`) })
+        const picked = (await row.locator('.tabname').textContent()) ?? ''
+        await row.click()
+        await page.waitForTimeout(800)
+        if (await menu.count() > 0) problems.push('tab-overflow: picking a PDF left the list open')
+        const now = await active()
+        if (now !== picked || now === before) problems.push(`tab-overflow: picking "${picked}" from +N showed "${now}"`)
+      }
+      if (await page.locator('.tabmore').filter({ visible: true }).count() > 0) {
+        await page.locator('.tabmore').filter({ visible: true }).click()
+        await page.waitForTimeout(200)
+        await page.keyboard.press('Escape')
+        await page.waitForTimeout(200)
+        if (await page.locator('.tabmenu').filter({ visible: true }).count() > 0) problems.push('tab-overflow: Escape left the +N list open')
+      }
+    }
+    await page.setViewportSize(size)
+    await page.waitForTimeout(300)
+    // Leave the strip as the steps after this expect it.
+    for (const n of ['Third set', 'Fourth set', 'Fifth set']) {
+      const close = page.getByRole('button', { name: `Close ${n}`, exact: true }).filter({ visible: true })
+      if (await close.count() > 0) { await close.first().click({ force: true }); await page.waitForTimeout(800) }
+    }
+    return problems
+  }],
   ['narrow', async (page) => {
     await page.setViewportSize({ width: 1024, height: 700 })
     await page.waitForTimeout(600)

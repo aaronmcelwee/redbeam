@@ -45,6 +45,8 @@
     project_locate_file: (a) => pick(a.path),
     project_pick_drawing: () => pick('C:\\Jobs\\Sweep\\Second set.pdf'),
     project_pick_file: () => pick('C:\\Jobs\\Sweep\\Second set.pdf'),
+    // Light's "Open another document": the paths a step put in window.__sweepPick, else nothing picked.
+    project_pick_files: () => ({ supported: true, paths: window.__sweepPick ?? [], reason: null }),
     project_read_document: async (a) => {
       const key = String(a.relativePath ?? '')
       if (key.includes('Broken')) return new Uint8Array([1, 2, 3])
