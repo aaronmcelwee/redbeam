@@ -19,7 +19,7 @@ import {
   editableMeasures, measureHelp, readString, unitDisplayText, readBool, alignSeamsOf, cassettePieceList,
   deviceLocations, factoryCutPieces, perimeterTrimLengthFeet, resolveScaleForRings, type FactoryCut,
   checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat, solidsFromFlat, ceilingTags, checkTags, scopeCode, givenTagsFrom, textFlattened, GIVEN_TAGS_KEY, type CeilingTag,
-  drawnArcs, snapCurve, DRAWN_ARC_MIN_R_IN, SNAP_TOL_IN, gridBubbles, checkedPairs, gridScale, tileScale, sheetPens, SCALE_TOL, matchPreset, withoutSymbols,
+  drawnArcs, snapCurve, simplifyCurves, SIMPLIFY_TOL_IN, DRAWN_ARC_MIN_R_IN, SNAP_TOL_IN, gridBubbles, checkedPairs, gridScale, tileScale, sheetPens, SCALE_TOL, matchPreset, withoutSymbols,
   Ink, areaSides, sectionMarks, ownSheet, readDetail, proposeEdges, uncovered, type EdgeMark, type LikeSuggestion, type FoundDetail,
   PATTERN_RECIPE_KEY, PATTERN_FORMAT, checkPatternRecipe, recipeErrorLine, productLabelFor, scopeProductLabel, readPatternRecipe, builtInAsRecipe,
   approvePatternRecipe, approvePatternLayer, removePatternLayer,
@@ -8299,15 +8299,22 @@ export default function Workspace({
               segs.push([{ x: g.segments[i * 4]! * W, y: g.segments[i * 4 + 1]! * H }, { x: g.segments[i * 4 + 2]! * W, y: g.segments[i * 4 + 3]! * H }])
             }
             const drawn = drawnArcs(segs, DRAWN_ARC_MIN_R_IN * ppi)
-            const arcs: unknown[] = []
+            const arcs: unknown[] = [], simplified: unknown[] = []
             const after = m.rings.map((r) => {
               const out = snapCurve(r.map((p) => ({ x: p.x * W, y: p.y * H })), drawn, tol)
               for (const a of out.arcs) arcs.push({ radiusInches: Math.round((a.r / ppi) * 10) / 10, sweepDegrees: Math.round(Math.abs(a.sweepDeg) * 10) / 10, lengthFeet: Math.round(a.length * fpp * 100) / 100 })
-              return out.points.map((p) => ({ x: p.x / W, y: p.y / H }))
+              // Aaron (Dec 7): a run of arcs one arc can follow, or facets nobody drew as an arc, becomes one arc when it stays
+              // within about 1/2" of the drawn line. Says how many arcs became one and how far it strays.
+              const s = simplifyCurves(out.points, drawn, SIMPLIFY_TOL_IN * ppi)
+              for (const a of s.simplified) simplified.push({
+                radiusInches: Math.round((a.radius / ppi) * 10) / 10, sweepDegrees: Math.round(Math.abs(a.sweepDeg) * 10) / 10, lengthFeet: Math.round(a.length * fpp * 100) / 100,
+                arcsMerged: a.arcsMerged, faceted: a.faceted, maxDeviationInches: Math.round((a.maxDeviation / ppi) * 100) / 100,
+              })
+              return s.points.map((p) => ({ x: p.x / W, y: p.y / H }))
             })
-            const changed = arcs.length > 0 && JSON.stringify(after) !== JSON.stringify(m.rings)
+            const changed = (arcs.length > 0 || simplified.length > 0) && JSON.stringify(after) !== JSON.stringify(m.rings)
             if (changed) edits.push({ id: m.id, before: m.rings, after })
-            areas.push({ markupId: m.id, drawnArcsNearby: drawn.length, arcs, changed })
+            areas.push({ markupId: m.id, drawnArcsNearby: drawn.length, arcs, simplified, changed })
           }
           const applied = params['apply'] === true && edits.length > 0
           if (applied) { const c = editsCommand(edits, 'curves on the architect\'s arc', 'agent'); if (c) await runCommand(c) }

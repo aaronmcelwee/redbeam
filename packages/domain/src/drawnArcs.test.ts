@@ -49,3 +49,35 @@ describe('drawn arcs', () => {
     expect(snapCurve(far, drawnArcs(architect(), MIN_R), 8).points).toEqual(far)
   })
 })
+
+describe('curves made simple', () => {
+  const arcPts = (cx: number, cy: number, r: number, a0: number, a1: number, k: number) => Array.from({ length: k + 1 }, (_, i) => P(cx + r * Math.cos(a0 + ((a1 - a0) * i) / k), cy + r * Math.sin(a0 + ((a1 - a0) * i) / k)))
+  it('makes two arcs of nearly one radius one arc, and says so', async () => {
+    const { simplifyCurves } = await import('./drawnArcs.js')
+    // Square room whose top-right corner is two arcs, R100 then R100.4 about nearly the same centre.
+    const A = arcPts(300, 200, 100, 0, Math.PI / 4, 9), B = arcPts(300, 200, 100.3, Math.PI / 4, Math.PI / 2, 9).slice(1)
+    const ring = [P(0, 0), P(400, 0), ...A.map((p) => P(p.x, p.y)), ...B, P(0, 300)].map((p) => p)
+    ring.splice(2, 0)
+    const drawn = [{ cx: 300, cy: 200, r: 100 }, { cx: 300, cy: 200, r: 100.3 }]
+    const out = simplifyCurves([P(0, 0), P(400, 0), P(400, 200), ...A.slice(1), ...B, P(0, 300)], drawn, 0.5)
+    expect(out.simplified).toHaveLength(1)
+    expect(out.simplified[0]!.arcsMerged).toBe(2)
+    expect(out.simplified[0]!.maxDeviation).toBeLessThan(0.5)
+    expect(Math.abs(out.simplified[0]!.sweepDeg)).toBeCloseTo(90, 0)
+  })
+  it('keeps two arcs that one arc cannot follow, and a reverse curve', async () => {
+    const { simplifyCurves } = await import('./drawnArcs.js')
+    const A = arcPts(300, 200, 100, 0, Math.PI / 4, 9), B = arcPts(300 + 50 * Math.SQRT1_2, 200 + 50 * Math.SQRT1_2, 50, Math.PI / 4, Math.PI / 2, 9).slice(1)
+    const drawn = [{ cx: 300, cy: 200, r: 100 }, { cx: 300 + 50 * Math.SQRT1_2, cy: 200 + 50 * Math.SQRT1_2, r: 50 }]
+    expect(simplifyCurves([P(0, 0), P(400, 0), P(400, 200), ...A.slice(1), ...B, P(0, 400)], drawn, 0.5).simplified).toHaveLength(0)
+  })
+  it('turns facets nobody drew as an arc into one arc when they sit on one', async () => {
+    const { simplifyCurves } = await import('./drawnArcs.js')
+    const F = arcPts(300, 200, 100, 0, Math.PI / 2, 6)        // 15 degree facets: chord sag 0.86, middles off by that
+    const out = simplifyCurves([P(0, 0), P(400, 0), ...F, P(0, 300)], [], 1)
+    expect(out.simplified).toHaveLength(1)
+    expect(out.simplified[0]!.faceted).toBe(true)
+    expect(out.simplified[0]!.radius).toBeCloseTo(100, 3)
+    expect(simplifyCurves([P(0, 0), P(400, 0), ...F, P(0, 300)], [], 0.5).simplified).toHaveLength(0)   // too coarse for half an inch
+  })
+})

@@ -259,3 +259,72 @@ export function snapCurve(input: readonly Point[], drawn: readonly DrawnArc[], t
     }),
   }
 }
+
+/** Inches: one arc may stand for several, or for a faceted curve, when it stays this close to the drawn line. */
+export const SIMPLIFY_TOL_IN = 0.5
+
+export interface Simplified { radius: number; sweepDeg: number; length: number; arcsMerged: number; faceted: boolean; maxDeviation: number }
+
+/**
+ * Curves made simple (Aaron, Dec 7: "If the architect doesn't draw a true
+ * curve or multiple arcs can be combined into one with minimal visual impact,
+ * we should simplify it."). A run of points along an outline that turns the
+ * same way at every point (two or more arcs in a row, or facets nobody drew as
+ * an arc) becomes one arc when that arc stays within tol of every point and
+ * of the middle of every piece between them. A reverse curve (the turn changes
+ * side) is never one arc. `drawn` are the arcs the points were put on, to
+ * count how many became one. Lengths in the points' units.
+ */
+export function simplifyCurves(input: readonly Point[], drawn: ReadonlyArray<{ cx: number; cy: number; r: number }>, tol: number): { points: Point[]; simplified: Simplified[] } {
+  const n = input.length
+  if (n < 5) return { points: [...input], simplified: [] }
+  const turnAt = (i: number) => {
+    const a = input[(i - 1 + n) % n]!, b = input[i]!, c = input[(i + 1) % n]!
+    return wrap(deg(Math.atan2(c.y - b.y, c.x - b.x) - Math.atan2(b.y - a.y, b.x - a.x)))
+  }
+  const t = input.map((_, i) => turnAt(i))
+  const curving = (i: number) => Math.abs(t[i]!) >= 0.2 && Math.abs(t[i]!) <= DRAWN_ARC_TURN
+  // Start at a point that is not inside a run, so no run wraps round the start.
+  const start = t.findIndex((_, i) => !curving(i))
+  if (start < 0) return { points: [...input], simplified: [] }
+  const order = Array.from({ length: n }, (_, k) => (start + k) % n)
+  const out: Point[] = [], simplified: Simplified[] = []
+  let k = 0
+  while (k < n) {
+    const i = order[k]!
+    out.push(input[i]!)
+    // A run: the points after i that curve the same way, then the point where the curve ends.
+    let j = k + 1
+    while (j < n && curving(order[j]!) && Math.sign(t[order[j]!]!) === Math.sign(t[order[k + 1] ?? i]!)) j++
+    if (j - k - 1 < 3) { k++; continue }
+    const run = order.slice(k + 1, j).map((q) => input[q]!)
+    const c = fitCircle(run)
+    if (c) {
+      const mids = run.slice(1).map((p, q) => ({ x: (p.x + run[q]!.x) / 2, y: (p.y + run[q]!.y) / 2 }))
+      const dev = Math.max(...[...run, ...mids].map((p) => Math.abs(Math.hypot(p.x - c.cx, p.y - c.cy) - c.r)))
+      const on = new Set<number>()
+      let faceted = false
+      for (const p of run) {
+        const a = drawn.findIndex((d) => Math.abs(Math.hypot(p.x - d.cx, p.y - d.cy) - d.r) < 1e-6)
+        if (a < 0) faceted = true; else on.add(a)
+      }
+      if (dev <= tol && (on.size >= 2 || faceted)) {
+        const p0 = run[0]!, p1 = run[run.length - 1]!
+        const a0 = Math.atan2(p0.y - c.cy, p0.x - c.cx), a1 = Math.atan2(p1.y - c.cy, p1.x - c.cx)
+        let sweep = mod(a1 - a0, 2 * Math.PI)
+        if (t[order[k + 1]!]! < 0) sweep -= 2 * Math.PI
+        const steps = Math.max(2, Math.floor(Math.abs(deg(sweep)) / ARC_STEP))
+        out.push(p0)
+        for (let q = 1; q < steps; q++) out.push({ x: c.cx + c.r * Math.cos(a0 + (sweep * q) / steps), y: c.cy + c.r * Math.sin(a0 + (sweep * q) / steps) })
+        out.push(p1)
+        simplified.push({ radius: c.r, sweepDeg: deg(sweep), length: Math.abs(sweep) * c.r, arcsMerged: on.size, faceted, maxDeviation: dev })
+        k = j
+        continue
+      }
+    }
+    // One arc cannot follow the whole run: keep it as drawn, and never try a tail of it (that only nibbles at the joint).
+    out.push(...run)
+    k = j
+  }
+  return { points: out, simplified }
+}

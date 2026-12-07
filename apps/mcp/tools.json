@@ -890,7 +890,7 @@
     },
     {
       "name": "redbeam_snap_curves",
-      "description": "Put curves clicked as facets on the architect's drawn arc (true centre and radius; sides slide onto its tangents). Reports radius, sweep and length; apply: true edits (one undo).",
+      "description": "Put curves clicked as facets on the architect's drawn arc (true centre and radius; sides slide onto its tangents). Arcs in a row that one arc can follow, or facets with no drawn arc, become one arc when it stays within 1/2\" of the line (simplified: arcsMerged, maxDeviationInches). Reports radius, sweep and length; apply: true edits (one undo).",
       "inputSchema": {
         "type": "object",
         "properties": {
