@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest'
+import { checkedPairs, dimInches, gridBubbles, gridScale, tileScale } from './sheetScale.js'
+import type { PenSeg, SheetWord } from './boundary.js'
+
+/** maxxit-submittals pipeline/pdfplan.checked_pairs, grid_scale and tile_scale on the same sheet. */
+const PYTHON: { pairs: Array<[string, string, number]>; grid: number; tile: [number, number]; scale: number } = {"pairs": [["A", "B", 1.309090909090909], ["B", "C", 1.309090909090909], ["C", "D", 1.309090909090909], ["1", "2", 1.309090909090909], ["2", "3", 1.309090909090909]], "grid": 1.309090909090909, "tile": [1.30718954248366, 30], "scale": 1.3333333333333333}
+
+const GRIDS: Array<[string, number, number]> = [['A', 100, 50], ['B', 375, 50], ['C', 650, 50], ['D', 925, 50], ['1', 40, 120], ['2', 40, 395], ['3', 40, 670]]
+const word = (text: string, x0: number, y0: number, x1: number, y1: number): SheetWord => ({ text, x0, y0, x1, y1 })
+const DIMS: SheetWord[] = [word("30'-0\"", 230, 70, 245, 78), word("30'-0\"", 505, 70, 520, 78), word("30'-0\"", 780, 70, 795, 78), word("30'-0\"", 55, 250, 70, 258), word('9144', 55, 525, 75, 533), word('A-101', 400, 400, 420, 408)]
+const seg = (x1: number, y1: number, x2: number, y2: number, w = 0.25): PenSeg => ({ x1, y1, x2, y2, w, dashed: false, rgb: 0 })
+
+/** Each bubble a 10 pt ring of 24 chords with its label at the centre. */
+function bubbles(): { segs: PenSeg[]; words: SheetWord[] } {
+  const segs: PenSeg[] = [], words: SheetWord[] = []
+  for (const [label, x, y] of GRIDS) {
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * 2 * Math.PI, b = ((i + 1) / 24) * 2 * Math.PI
+      segs.push(seg(x + 10 * Math.cos(a), y + 10 * Math.sin(a), x + 10 * Math.cos(b), y + 10 * Math.sin(b)))
+    }
+    words.push(word(label, x - 3, y - 4, x + 3, y + 4))
+  }
+  return { segs, words }
+}
+
+describe('sheet scale', () => {
+  it('reads grid dimensions', () => {
+    expect(dimInches("30'-0\"")).toBe(360)
+    expect(dimInches("24'-6 1/2\"")).toBe(294.5)
+    expect(dimInches('9144')).toBeCloseTo(360, 6)
+    expect(dimInches('A-101')).toBeNull()
+  })
+  it('finds grid bubbles drawn as chords, with their axis', () => {
+    const { segs, words } = bubbles()
+    const g = gridBubbles(segs, [...words, word('B', 600, 600, 606, 608)])   // a letter with no ring is not a bubble
+    expect(g.map((b) => [b.label, b.axis])).toEqual(GRIDS.map(([l]) => [l, /\d/.test(l) ? 'y' : 'x']))
+    for (const b of g) { const [, x, y] = GRIDS.find(([l]) => l === b.label)!; expect(b.x).toBeCloseTo(x, 6); expect(b.y).toBeCloseTo(y, 6) }
+  })
+  it('checks the scale against the dimensions between bubbles, as the submittal pipeline does', () => {
+    const { segs, words } = bubbles()
+    const pairs = checkedPairs(gridBubbles(segs, words), DIMS)
+    expect(pairs.map((p) => [p.a, p.b, p.inchesPerPoint])).toEqual(PYTHON.pairs.map(([a, b, k]) => [a, b, expect.closeTo(k, 9)]))
+    expect(gridScale(pairs)!.inchesPerPoint).toBeCloseTo(PYTHON.grid, 9)
+  })
+  it('checks the scale against the tile grid drawn in a ceiling, as the submittal pipeline does', () => {
+    const step = (24 * 1.02) / PYTHON.scale, segs: PenSeg[] = []
+    for (let i = 0; i < 16; i++) segs.push(seg(200, 200 + i * step, 200 + 15 * step, 200 + i * step, 0.18))
+    for (let i = 0; i < 16; i++) segs.push(seg(200 + i * step, 200, 200 + i * step, 200 + 15 * step, 0.18))
+    const region = [{ x: 197, y: 197 }, { x: 203 + 15 * step, y: 197 }, { x: 203 + 15 * step, y: 203 + 15 * step }, { x: 197, y: 203 + 15 * step }]
+    const t = tileScale(segs, 0.18, [region], PYTHON.scale)!
+    expect(t.inchesPerPoint).toBeCloseTo(PYTHON.tile[0], 9)
+    expect(t.gaps).toBe(PYTHON.tile[1])
+    expect(tileScale(segs, 0.18, [region], 24 / step)).toBeNull()        // tiles 24" apart: the scale is right
+  })
+})

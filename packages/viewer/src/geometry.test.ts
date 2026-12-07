@@ -398,3 +398,26 @@ describe('extractPageGeometry', () => {
     expect(g.ms).toBe(5)
   })
 })
+
+describe('pens', () => {
+  it('carry each path object\'s width (scaled by its matrix), colour, dashes and fill-only onto its segments', () => {
+    const wall: FakeObject = { type: PAGEOBJ_PATH, matrix: { a: 2, b: 0, c: 0, d: 2, e: 0, f: 0 }, segments: [[SEGMENT_MOVETO, 0, 0], [SEGMENT_LINETO, 100, 0]] }
+    const grid: FakeObject = { type: PAGEOBJ_PATH, segments: [[SEGMENT_MOVETO, 0, 10], [SEGMENT_LINETO, 100, 10], [SEGMENT_LINETO, 100, 20]] }
+    const b = fakeBackend([wall, grid], ZERO_BOX)
+    const pens = new Map<number, { width: number; rgb: number; dashed: boolean; fillOnly: boolean }>()
+    pens.set(b.getObject(0, 0), { width: 0.35, rgb: 0x000000, dashed: false, fillOnly: false })
+    pens.set(b.getObject(0, 1), { width: 0.18, rgb: 0x808080, dashed: true, fillOnly: false })
+    const g = extractPageGeometry({ ...b, objectPen: (o) => pens.get(o) ?? null }, 1, 0, { minLengthPoints: 0 })
+    expect(g.segmentCount).toBe(3)
+    expect(g.widths![0]).toBeCloseTo(0.7)
+    expect(g.pens![0]! & 0xffffff).toBe(0)
+    expect(g.pens![1]! & 0xffffff).toBe(0x808080)
+    expect((g.pens![1]! >>> 24) & 1).toBe(1)
+    expect(g.widths![2]).toBeCloseTo(0.18)
+  })
+  it('are absent when the backend cannot read them', () => {
+    const g = extractPageGeometry(fakeBackend([{ type: PAGEOBJ_PATH, segments: [[SEGMENT_MOVETO, 0, 0], [SEGMENT_LINETO, 100, 0]] }], ZERO_BOX), 1, 0)
+    expect(g.widths).toBeUndefined()
+    expect(g.pens).toBeUndefined()
+  })
+})

@@ -138,7 +138,14 @@
     "redbeam_delete_markups": "invoke_ui_action",
     "redbeam_delete_scope": "invoke_ui_action",
     "redbeam_sort_bluebeam_markups": "invoke_ui_action",
-    "redbeam_takeoff_images": "invoke_ui_action"
+    "redbeam_takeoff_images": "invoke_ui_action",
+    "redbeam_check_edges": "invoke_ui_action",
+    "redbeam_check_tags": "invoke_ui_action",
+    "redbeam_snap_curves": "invoke_ui_action",
+    "redbeam_verify_scale": "invoke_ui_action",
+    "redbeam_edge_details": "invoke_ui_action",
+    "redbeam_trace_from_tag": "invoke_ui_action",
+    "redbeam_give_tags": "invoke_ui_action"
   },
   "actionOf": {
     "redbeam_get_bom": "get_bom",
@@ -226,7 +233,14 @@
     "redbeam_delete_markups": "delete_markups",
     "redbeam_delete_scope": "delete_scope",
     "redbeam_sort_bluebeam_markups": "sort_bluebeam_markups",
-    "redbeam_takeoff_images": "takeoff_images"
+    "redbeam_takeoff_images": "takeoff_images",
+    "redbeam_check_edges": "check_edges",
+    "redbeam_check_tags": "check_tags",
+    "redbeam_snap_curves": "snap_curves",
+    "redbeam_verify_scale": "verify_scale",
+    "redbeam_edge_details": "edge_details",
+    "redbeam_trace_from_tag": "trace_from_tag",
+    "redbeam_give_tags": "give_tags"
   },
   "tools": [
     {
@@ -800,6 +814,154 @@
       }
     },
     {
+      "name": "redbeam_check_edges",
+      "description": "Each side of an area against the architect's lines, as the submittal checks it: verified, partial or none, why, and where the line is. Sides show green/red. Hand off with no red.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "markupId": {
+            "type": "string"
+          },
+          "scopeId": {
+            "type": "string"
+          },
+          "point": {
+            "type": "object"
+          },
+          "show": {
+            "type": "boolean"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "redbeam_check_tags",
+      "description": "The sheet's ceiling tags (a code with a height under it) against the areas: flags an area with no tag of its scope within 10 ft, a tag with no area, and another scope's tag inside an area. Clear every flag before hand-off.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "redbeam_trace_from_tag",
+      "description": "A scope nobody measured, traced from the architect's tags of its code: the ceiling at each tag and the bays of the same pattern within 3 ft that line up and hold no other tag. create: true places them; the person confirms.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scopeId": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "create": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "redbeam_give_tags",
+      "description": "For a sheet whose letters are drawn as shapes (no text): where each of a scope's tags sits, read from a screenshot. check_tags and trace_from_tag then count them. [] clears.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scopeId": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "tags": {
+            "type": "array"
+          }
+        }
+      }
+    },
+    {
+      "name": "redbeam_snap_curves",
+      "description": "Put curves clicked as facets on the architect's drawn arc (true centre and radius; sides slide onto its tangents). Arcs in a row that one arc can follow, or facets with no drawn arc, become one arc when it stays within 1/2\" of the line (simplified: arcsMerged, maxDeviationInches). Reports radius, sweep and length; apply: true edits (one undo).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "markupId": {
+            "type": "string"
+          },
+          "scopeId": {
+            "type": "string"
+          },
+          "apply": {
+            "type": "boolean"
+          },
+          "toleranceInches": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "name": "redbeam_verify_scale",
+      "description": "The sheet's set scale against the architect's own numbers: grid dimensions written between bubbles, else the 2' tile grid drawn in the areas. Says how far off and which scale to set; never sets it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "redbeam_edge_details",
+      "description": "Each side of an area tied to its section detail: the plan's section marks, what each cut crosses, and the detail read on its own sheet. record: true writes proposals; suggest {sides, detail, why, condition?} gives a side no cut crosses the like detail; confirm [ids] only at the person's word.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "markupId": {
+            "type": "string"
+          },
+          "scopeId": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "record": {
+            "type": "boolean"
+          },
+          "suggest": {
+            "type": "object"
+          },
+          "confirm": {
+            "type": "array"
+          },
+          "condition": {
+            "type": "string",
+            "enum": [
+              "wall",
+              "open"
+            ]
+          },
+          "show": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
       "name": "redbeam_save_copy",
       "description": "Save a working copy of the open PDF beside it, with everything the open file holds, and leave the original untouched. REDBEAM keeps takeoff inside the PDF, so before creating scopes or setting a scale on a file that is not yours to change (a client's tender set, someone else's markups), save a copy, open it with redbeam_open_file, and work there. Returns the copy's path. Needs a window.",
       "inputSchema": {
@@ -1339,7 +1501,7 @@
     },
     {
       "name": "redbeam_trace_area",
-      "description": "The closed boundary around a point inside a field (a hatched ceiling, a room), read from the drawing's own lines, as normalized rings ready for create_markup, with its area. create:true places it as an area. Needs a window. For a hatched or slatted field with no line around it (its edge is where the hatch stops), use redbeam_trace_field.",
+      "description": "The closed boundary around a point inside a field (a hatched ceiling, a room), read from the drawing's own lines, as normalized rings ready for create_markup, with its area. create:true places it as an area. Open door leaves, small hatched symbols and strokes across the tile grid are left out (symbols:false keeps them). Needs a window. For a hatched or slatted field with no line around it (its edge is where the hatch stops), use redbeam_trace_field.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1374,6 +1536,9 @@
           "snap": {
             "type": "boolean",
             "description": "For trace_area: move the outline onto the drawing's own lines. Default true."
+          },
+          "symbols": {
+            "type": "boolean"
           }
         }
       },
@@ -3460,7 +3625,14 @@
               "save_primitive",
               "list_primitives",
               "describe_primitive",
-              "takeoff_images"
+              "takeoff_images",
+              "check_edges",
+              "check_tags",
+              "snap_curves",
+              "verify_scale",
+              "edge_details",
+              "trace_from_tag",
+              "give_tags"
             ]
           },
           "tool": {
@@ -4196,6 +4368,31 @@
               "jpeg"
             ],
             "description": "Default png; jpeg is smaller."
+          },
+          "show": {
+            "type": "boolean",
+            "description": "check_edges: draw the sides green or red. Default true."
+          },
+          "toleranceInches": {
+            "type": "number"
+          },
+          "symbols": {
+            "type": "boolean"
+          },
+          "record": {
+            "type": "boolean"
+          },
+          "suggest": {
+            "type": "object"
+          },
+          "confirm": {
+            "type": "array"
+          },
+          "condition": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array"
           }
         },
         "required": [

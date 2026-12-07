@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { pause, until } from './agents/wait.js'
-import { PRIORITY_THUMBNAIL, Viewer, clampViewport, segmentsInClip, linkAt, zoomAbout, type OverlaySet, type Viewport, type PageAnnotation, type PageLink } from '@redbeam/viewer'
+import { PRIORITY_THUMBNAIL, Viewer, clampViewport, segmentsInClip, linkAt, zoomAbout, type LineOverlay, type OverlaySet, type Viewport, type PageAnnotation, type PageLink } from '@redbeam/viewer'
 import PdfWorker from '@redbeam/viewer/worker?worker'
 import {
   calibrationFromReference, calculateScopeQuantities, parseNumberOrFraction, parseLengthInput, isLengthUnit,
@@ -18,7 +18,9 @@ import {
   canonicalProductType, scopeDefaultDirectionFrom as scopeDirectionOf, formatFeetInches,
   editableMeasures, measureHelp, readString, unitDisplayText, readBool, alignSeamsOf, cassettePieceList,
   deviceLocations, factoryCutPieces, perimeterTrimLengthFeet, resolveScaleForRings, type FactoryCut,
-  checkOutline, type OutlineIssue,
+  checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat, solidsFromFlat, ceilingTags, checkTags, scopeCode, givenTagsFrom, textFlattened, GIVEN_TAGS_KEY, type CeilingTag,
+  drawnArcs, snapCurve, simplifyCurves, SIMPLIFY_TOL_IN, DRAWN_ARC_MIN_R_IN, SNAP_TOL_IN, gridBubbles, checkedPairs, gridScale, tileScale, sheetPens, SCALE_TOL, matchPreset, withoutSymbols,
+  Ink, areaSides, sectionMarks, ownSheet, readDetail, proposeEdges, uncovered, type EdgeMark, type LikeSuggestion, type FoundDetail,
   PATTERN_RECIPE_KEY, PATTERN_FORMAT, checkPatternRecipe, recipeErrorLine, productLabelFor, scopeProductLabel, readPatternRecipe, builtInAsRecipe,
   approvePatternRecipe, approvePatternLayer, removePatternLayer,
   PRIMITIVE_KEY, checkPrimitiveDefinition, readScopePrimitive, resolveValues, GENERATORS, describeGenerator, PRIMITIVE_EXAMPLES,
@@ -173,7 +175,7 @@ import { findInPageText, foldDashes, pageForSheet, wordsOnPage, type TextMatch }
 import type { PageText } from '@redbeam/viewer'
 import { detectPattern, linesFromSegments, measurePoints } from './search/measure.js'
 import { describeAllProducts, describeProduct, measuresAsText, missingKeys, spacingSourceFlag, unknownSpecKeys } from './agent/products.js'
-import { ringsAreaPoints, snapToLinework } from './agent/snapTrace.js'
+import { ringsAreaPoints, snapToLinework, snappableFlat } from './agent/snapTrace.js'
 import { traceFieldInWorker } from './agent/fieldTraceInWorker.js'
 import { expandRing } from './agent/arcs.js'
 import { checkScale, statedScales } from './agent/statedScale.js'
@@ -812,6 +814,8 @@ export default function Workspace({
   const archivedScopesRef = useRef<Scope[]>([])
   const [activeScope, setActiveScope] = useState<string | null>(null)
   const [markups, setMarkups] = useState<Markup[]>([])
+  /** The last edge check's sides, green on an architect boundary line, red off one (check_edges). */
+  const [edgeLines, setEdgeLines] = useState<{ pageId: string; lines: LineOverlay[] } | null>(null)
   /**
    * Markups waiting to be accepted: other apps' markups brought in from the
    * PDF (export/adopt.ts). Shown on the sheet, dashed, and selectable, but kept
@@ -2932,9 +2936,10 @@ export default function Workspace({
     if (!v) return
     // A hole is shown by its area's shape, not as an object of its own.
     const set: OverlaySet = toOverlay(markups.filter((m) => !isCutId(m.id)), scopes, pendingIdsRef.current)
+    if (edgeLines !== null && edgeLines.pageId === pageIdFor(docIdRef.current, pageIndexRef.current)) set.lines.push(...edgeLines.lines)
     v.setOverlay(set)
     requestPaint()
-  }, [markups, scopes, requestPaint])
+  }, [markups, scopes, requestPaint, edgeLines])
 
   /*
    * Quantities and pieces, DERIVED in the render that changed their inputs.
@@ -7037,6 +7042,12 @@ export default function Workspace({
    */
   const guestScopeRef = useRef(new Map<string, string>())
   /** The scope a call means when it names none: the active one in a tab its caller drives, its own otherwise. */
+  /** Tags given for a sheet with no text (give_tags), of every scope whose label carries a code, in page points. */
+  const givenSheetTags = (pageId: string, W: number, H: number): CeilingTag[] =>
+    scopesRef.current.flatMap((sc) => {
+      const code = scopeCode(sc.label)
+      return code === null ? [] : givenTagsFrom(sc.specifications, pageId).map((t) => ({ code, at: { x: t.x * W, y: t.y * H }, ...(t.height ? { height: t.height } : {}) }))
+    })
   const agentScope = (): string | null => {
     const ctx = agentCtxRef.current
     if (ctx.agent == null) return activeScopeRef.current
@@ -8249,6 +8260,395 @@ export default function Workspace({
          * length, longest first. Read from the PDF's vector paths, the same
          * geometry snapping uses.
          */
+        /*
+         * Each side of an area checked against the architect's own lines, the
+         * same way the submittal checks it (domain boundary.ts): green where it
+         * sits on a boundary line (a wall face, where the ceiling pattern ends,
+         * a ceiling edge, glazing), red anywhere else, with where the line is.
+         */
+        /*
+         * Each area on its own tag, each tag with an area: the sheet's ceiling
+         * tags (a code with a height under it) against the areas of every scope
+         * named by such a code. domain ceilingTags.ts.
+         */
+        case 'snap_curves': {
+          // Curves follow the architect's arc (maxxit-submittals pdfplan.snap_curve): a curve clicked as facets is put on the
+          // drawn arc's centre and radius, and the sides beside it slide onto its tangents. Reports first; `apply` edits.
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          const v = viewerRef.current
+          if (!v || ap.size.width === 0) return { error: 'no page is showing' }
+          const fpp = ap.feetPerPoint
+          if (fpp === null || !(fpp > 0)) return { error: 'set the sheet\'s scale first: arcs and the snap distance are in inches' }
+          const found = agentAreas(params)
+          if ('error' in found) return found
+          const W = ap.size.width, H = ap.size.height, ppi = 1 / (12 * fpp), pad = 48 * ppi
+          const tol = (Number.isFinite(Number(params['toleranceInches'])) && Number(params['toleranceInches']) > 0 ? Number(params['toleranceInches']) : SNAP_TOL_IN) * ppi
+          const edits: GeometryEdit[] = []
+          const areas: unknown[] = []
+          for (const m of found.areas) {
+            if (m.pageId !== ap.id) continue
+            const all = m.rings.flat()
+            const clip = {
+              x0: Math.max(0, Math.min(...all.map((p) => p.x)) - pad / W), y0: Math.max(0, Math.min(...all.map((p) => p.y)) - pad / H),
+              x1: Math.min(1, Math.max(...all.map((p) => p.x)) + pad / W), y1: Math.min(1, Math.max(...all.map((p) => p.y)) + pad / H),
+            }
+            const g = await v.requestGeometry(ap.index, { clip, priority: PRIORITY_THUMBNAIL, maxSegments: 200_000 })
+            const segs: Array<[{ x: number; y: number }, { x: number; y: number }]> = []
+            for (let i = 0; i * 4 + 3 < g.segments.length; i++) {
+              if (g.pens && (g.pens[i]! & (1 << 25))) continue
+              segs.push([{ x: g.segments[i * 4]! * W, y: g.segments[i * 4 + 1]! * H }, { x: g.segments[i * 4 + 2]! * W, y: g.segments[i * 4 + 3]! * H }])
+            }
+            const drawn = drawnArcs(segs, DRAWN_ARC_MIN_R_IN * ppi)
+            const arcs: unknown[] = [], simplified: unknown[] = []
+            const after = m.rings.map((r) => {
+              const out = snapCurve(r.map((p) => ({ x: p.x * W, y: p.y * H })), drawn, tol)
+              for (const a of out.arcs) arcs.push({ radiusInches: Math.round((a.r / ppi) * 10) / 10, sweepDegrees: Math.round(Math.abs(a.sweepDeg) * 10) / 10, lengthFeet: Math.round(a.length * fpp * 100) / 100 })
+              // Aaron (Dec 7): a run of arcs one arc can follow, or facets nobody drew as an arc, becomes one arc when it stays
+              // within about 1/2" of the drawn line. Says how many arcs became one and how far it strays.
+              const s = simplifyCurves(out.points, drawn, SIMPLIFY_TOL_IN * ppi)
+              for (const a of s.simplified) simplified.push({
+                radiusInches: Math.round((a.radius / ppi) * 10) / 10, sweepDegrees: Math.round(Math.abs(a.sweepDeg) * 10) / 10, lengthFeet: Math.round(a.length * fpp * 100) / 100,
+                arcsMerged: a.arcsMerged, faceted: a.faceted, maxDeviationInches: Math.round((a.maxDeviation / ppi) * 100) / 100,
+              })
+              return s.points.map((p) => ({ x: p.x / W, y: p.y / H }))
+            })
+            const changed = (arcs.length > 0 || simplified.length > 0) && JSON.stringify(after) !== JSON.stringify(m.rings)
+            if (changed) edits.push({ id: m.id, before: m.rings, after })
+            areas.push({ markupId: m.id, drawnArcsNearby: drawn.length, arcs, simplified, changed })
+          }
+          const applied = params['apply'] === true && edits.length > 0
+          if (applied) { const c = editsCommand(edits, 'curves on the architect\'s arc', 'agent'); if (c) await runCommand(c) }
+          return {
+            areas, applied,
+            rule: applied ? 'each curve now sits on the architect\'s arc; undo puts the clicks back'
+              : edits.length > 0 ? 'call again with apply: true to put these curves on the architect\'s arcs' : 'no clicked curve sits near a drawn arc',
+          }
+        }
+        case 'verify_scale': {
+          // The sheet's scale against the architect's own numbers (maxxit-submittals pdfplan grid_scale, tile_scale): the
+          // grid dimensions written between bubbles, else the 2' tile grid drawn inside the areas. Reports; never sets.
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          const v = viewerRef.current
+          if (!v || ap.size.width === 0) return { error: 'no page is showing' }
+          const W = ap.size.width, H = ap.size.height, fpp = ap.feetPerPoint
+          const set = fpp !== null && fpp > 0 ? 12 * fpp : null
+          const pt = v.getText(ap.index) ?? await v.requestText(ap.index, { priority: PRIORITY_THUMBNAIL })
+          const words = wordsOnPage(pt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
+          const g = await v.requestGeometry(ap.index, { priority: PRIORITY_THUMBNAIL })
+          if (!g.widths || !g.pens) return { error: 'this PDF reader gives no line weights or colours, so lines cannot be told apart' }
+          const segs = penSegsFromFlat(g.segments, g.widths, g.pens, ap.size)
+          const bubbles = gridBubbles(segs, words)
+          const pairs = checkedPairs(bubbles, words)
+          const grid = gridScale(pairs)
+          const asScale = (inPerPt: number) => ({ feetPerPoint: inPerPt / 12, label: scaleLabel(inPerPt / 12), presetId: matchPreset(inPerPt / 12)?.id ?? null })
+          const off = (inPerPt: number) => (set === null ? null : Math.round((set / inPerPt - 1) * 10000) / 100)
+          let tiles: ReturnType<typeof tileScale> = null
+          if (grid === null && set !== null) {
+            const pens = sheetPens(segs)
+            const regions = docMarkupsRef.current.filter((m) => m.kind === 'area' && m.pageId === ap.id).flatMap((m) => m.rings.slice(0, 1).map((r) => r.map((p) => ({ x: p.x * W, y: p.y * H }))))
+            if (pens.ceiling !== null && regions.length > 0) tiles = tileScale(segs, pens.ceiling, regions, set)
+          }
+          const by = grid !== null ? 'grid dimensions' : tiles !== null ? 'tile grid' : null
+          const architect = grid?.inchesPerPoint ?? tiles?.inchesPerPoint ?? null
+          const errorPercent = architect === null ? null : off(architect)
+          const wrong = errorPercent !== null && (by === 'tile grid' || Math.abs(errorPercent) > SCALE_TOL * 100)
+          return {
+            set: set === null ? null : asScale(set),
+            bubbles: bubbles.length,
+            pairs: pairs.map((q) => ({ between: `${q.a}-${q.b}`, written: q.written, ...asScale(q.inchesPerPoint) })).slice(0, 20),
+            ...(by !== null && architect !== null ? { architect: { by, ...asScale(architect), ...(grid ? { pairsAgreeing: grid.pairs } : {}), ...(tiles ? { gaps: tiles.gaps, tileInches: tiles.tileInches } : {}) } } : {}),
+            ...(errorPercent !== null ? { errorPercent } : {}),
+            verdict: by === null ? 'nothing on this sheet to check the scale against (no grid dimensions between bubbles, no tile grid in the areas)'
+              : set === null ? 'no scale set: the architect\'s numbers give the one above'
+              : wrong ? `the set scale is ${Math.abs(errorPercent!)}% off the architect's ${by}: set the scale above (every length and area changes)`
+              : `the set scale agrees with the architect's ${by}`,
+          }
+        }
+        case 'edge_details': {
+          // Each side of an area tied to the section detail that governs it (maxxit-submittals pdfgate: callouts, details,
+          // gate.propose/suggest/confirm). Reports by default; record writes proposals, suggest adds a like-condition
+          // detail with its reason, confirm makes proposals a person's (only on the person's word). Kept on the area.
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          const v = viewerRef.current
+          if (!v || ap.size.width === 0) return { error: 'no page is showing' }
+          const found = agentAreas(params)
+          if ('error' in found) return found
+          const W = ap.size.width, H = ap.size.height, fpp = ap.feetPerPoint
+          const ft = (pts: number) => (fpp !== null && fpp > 0 ? Math.round(pts * fpp * 100) / 100 : null)
+          const areasHere = found.areas.filter((m) => m.pageId === ap.id)
+          if (!areasHere.length) return { error: 'no area of that scope on this sheet' }
+          const ringsPt = areasHere.map((m) => m.rings.map((r) => r.map((p) => ({ x: p.x * W, y: p.y * H }))))
+          const sides = areaSides(areasHere.map((m, i) => ({ id: m.id, rings: ringsPt[i]! })))
+          const pt = v.getText(ap.index) ?? await v.requestText(ap.index, { priority: PRIORITY_THUMBNAIL })
+          const words = wordsOnPage(pt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
+          const g = await v.requestGeometry(ap.index, { priority: PRIORITY_THUMBNAIL })
+          if (!g.widths || !g.pens) return { error: 'this PDF reader gives no line weights or colours, so section cuts cannot be told apart' }
+          const flags = solidsFromFlat(g.segments, g.pens, ap.size).map((r) => {
+            const xs = r.map((q) => q.x), ys = r.map((q) => q.y)
+            return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 }
+          })
+          const ink = new Ink(penSegsFromFlat(g.segments, g.widths, g.pens, ap.size), flags)
+          const own = ownSheet(words, ap.size) ?? (sheetLabelFor(ap.index) || null)
+          const marks = sectionMarks(words, ink, ringsPt, sides, own)
+          // Each detail the marks name, read on its own sheet in this PDF.
+          const sheetRows = sheetGroups.flatMap((gr) => gr.rows)
+          const names = [...new Set(areasHere.map((m) => scopesRef.current.find((sc) => sc.id === m.scopeId)?.label).filter((x): x is string => !!x).map((l) => scopeCode(l) ?? l))]
+          const details = new Map<string, FoundDetail>()
+          for (const c of marks) {
+            if (details.has(c.ref) || c.judged === 'away' || c.judged === 'no cut') continue
+            const at = pageForSheet(sheetRows, c.sheet)
+            if (at === null) { details.set(c.ref, { ref: c.ref, detail: c.detail, sheet: c.sheet, found: false, why: `sheet ${c.sheet} is not in this PDF` }); continue }
+            const size = at === ap.index ? ap.size : (v.getPageSize(at) ?? pageSizesRef.current[at] ?? null)
+            const dt = v.getText(at) ?? await v.requestText(at, { priority: PRIORITY_THUMBNAIL }).catch(() => null)
+            if (size === null || !dt) { details.set(c.ref, { ref: c.ref, detail: c.detail, sheet: c.sheet, page: at, found: false, why: `sheet ${c.sheet} could not be read` }); continue }
+            const dw = wordsOnPage(dt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * size.width, y0: w.box.y0 * size.height, x1: w.box.x1 * size.width, y1: w.box.y1 * size.height }))
+            details.set(c.ref, readDetail(c.ref, c.detail, c.sheet, at, dw, size, names))
+          }
+          const governs = (ref: string) => { const d = details.get(ref); return !!d?.found && d.kind === 'detail' }
+          // What the areas hold already, and what this call changes.
+          type EdgeContent = { edgeMarks?: EdgeMark[]; edgeLike?: LikeSuggestion[] }
+          const held = areasHere.map((m) => ((m as { content?: unknown }).content ?? {}) as EdgeContent)
+          let edges = held.flatMap((c) => c.edgeMarks ?? [])
+          let like = held.flatMap((c) => c.edgeLike ?? [])
+          const sideIds = new Set(sides.map((sd) => sd.id))
+          const sug = params['suggest'] as { sides?: unknown; detail?: unknown; why?: unknown; condition?: unknown } | undefined
+          if (sug !== undefined) {
+            const ss = Array.isArray(sug.sides) ? sug.sides.map(String) : []
+            if (!ss.length || ss.some((x) => !sideIds.has(x))) return { error: `suggest.sides must name sides of these areas: ${[...sideIds].slice(0, 12).join(', ')}` }
+            if (typeof sug.detail !== 'string' || !/\//.test(sug.detail)) return { error: 'suggest.detail is a detail ref such as A5.01/3' }
+            if (typeof sug.why !== 'string' || !sug.why.trim()) return { error: 'say why this detail is the like condition here (suggest.why)' }
+            if (sug.condition !== undefined && sug.condition !== 'wall' && sug.condition !== 'open') return { error: "suggest.condition is 'wall' (the edge dies into a wall) or 'open' (the edge floats free)" }
+            like = [...like, { sides: ss, detail: sug.detail, why: sug.why.trim(), ...(sug.condition ? { condition: sug.condition as 'wall' | 'open' } : {}) }]
+            if (!details.has(sug.detail)) details.set(sug.detail, { ref: sug.detail, detail: sug.detail.split('/')[1]!, sheet: sug.detail.split('/')[0]!, found: true, kind: 'detail' })
+          }
+          const write = params['record'] === true || sug !== undefined || params['confirm'] !== undefined
+          if (write) edges = proposeEdges(sides, marks, (ref) => governs(ref) || like.some((l) => l.detail === ref), edges, like)
+          if (params['confirm'] !== undefined) {
+            const want = Array.isArray(params['confirm']) ? (params['confirm'] as unknown[]).map(String) : []
+            const cond = params['condition'] === 'wall' || params['condition'] === 'open' ? params['condition'] : undefined
+            for (const id of want) {
+              const e = edges.find((x) => x.id === id && x.state === 'proposed')
+              if (!e) return { error: `${id} is not a proposed edge mark here` }
+              const c = e.condition ?? cond ?? (e.detail ? details.get(e.detail)?.condition : null) ?? null
+              if (!c) return { error: `edge ${id} has no detail condition yet: say whether ${e.detail ?? 'it'} is 'wall' or 'open' (condition)` }
+              Object.assign(e, { state: 'confirmed', condition: c })
+            }
+          }
+          let changed = false
+          if (write) {
+            const cmds = areasHere.map((m, i) => {
+              const before = ((m as { content?: unknown }).content ?? {}) as Record<string, unknown>
+              const mine = new Set(sides.filter((sd) => sd.area === m.id).map((sd) => sd.id))
+              const after = { ...before, edgeMarks: edges.filter((e) => mine.has(e.side)), edgeLike: like.filter((l) => l.sides.some((x) => mine.has(x))) }
+              return JSON.stringify(before) === JSON.stringify(after) ? null : cmdEditContent(m.id, before, after, 'edge details', { documentId: m.documentId, pageId: m.pageId }, 'agent')
+            }).filter((c): c is NonNullable<typeof c> => c !== null)
+            if (cmds.length) { await runCommand(cmds.length === 1 ? cmds[0]! : cmdBatch('edge details', cmds)); changed = true }
+          }
+          const n = (q: { x: number; y: number }) => ({ x: Math.round((q.x / W) * 1e5) / 1e5, y: Math.round((q.y / H) * 1e5) / 1e5 })
+          if (params['show'] !== false) {
+            const lines: LineOverlay[] = []
+            for (const sd of sides) for (let i = 1; i < sd.pts.length; i++) {
+              const a = n(sd.pts[i - 1]!), b = n(sd.pts[i]!), mine = edges.filter((e) => e.side === sd.id)
+              const ok = mine.length > 0 && uncovered(sd, mine).length === 0
+              lines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, color: ok ? '#1f6feb' : '#d1242f', opacity: 0.95, width: 3, dashed: ok && mine.some((e) => e.state === 'proposed') })
+            }
+            setEdgeLines({ pageId: ap.id, lines })
+          }
+          const open = sides.filter((sd) => sd.len > 1).map((sd) => ({ side: sd.id, open: uncovered(sd, edges.filter((e) => e.side === sd.id)) })).filter((x) => x.open.length > 0)
+          return {
+            sides: sides.filter((sd) => sd.len > 1).map((sd) => ({ side: sd.id, lengthFeet: ft(sd.len), from: n(sd.pts[0]!), to: n(sd.pts[sd.pts.length - 1]!) })),
+            marks: marks.map((c) => ({ id: c.id, ref: c.ref, at: n(c.at), judged: c.judged, how: c.how, ...(c.notes.length ? { notes: c.notes } : {}), hits: c.hits.map((h) => ({ side: h.side, atFeet: ft(h.at) })) })),
+            details: [...details.values()],
+            edges: edges.map((e) => ({ ...e, fromFeet: ft(e.from), toFeet: ft(e.to) })),
+            open: open.map((x) => ({ side: x.side, stretchesFeet: x.open.map(([a, b]) => [ft(a), ft(b)]) })),
+            changed,
+            rule: open.length === 0 && edges.every((e) => e.state === 'confirmed') ? 'every edge has a confirmed detail'
+              : !write ? 'record: true writes the marks\' proposals; for a side no mark crosses, suggest the like detail with a reason; a person confirms'
+              : open.length ? 'sides still open: suggest a like detail (with why) or ask the person' : 'proposals wait for the person\'s word (confirm)',
+          }
+        }
+        case 'trace_from_tag': {
+          // A scope the estimator skipped, traced from the architect's own tag (maxxit-submittals gate.from_tag): the
+          // ceiling at each tag of the scope, and every bay of the same pattern within 3 ft that holds no other ceiling's
+          // tag and lines up with it (bays split by light rows, Lexus CL05). Reports; create: true places the areas.
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          const v = viewerRef.current
+          if (!v || ap.size.width === 0) return { error: 'no page is showing' }
+          const fpp = ap.feetPerPoint
+          if (fpp === null || !(fpp > 0)) return { error: 'set the sheet\'s scale first: bays are joined within 3 ft' }
+          const scopeId = typeof params['scopeId'] === 'string' ? params['scopeId'] : agentScope()
+          const sc = scopesRef.current.find((x) => x.id === scopeId)
+          const code = sc ? scopeCode(sc.label) : null
+          if (!sc || code === null) return { error: 'name the scope (scopeId) whose label carries its tag code, e.g. CL05' }
+          const W = ap.size.width, H = ap.size.height, ft = 1 / fpp
+          const pt = v.getText(ap.index) ?? await v.requestText(ap.index, { priority: PRIORITY_THUMBNAIL })
+          const words = wordsOnPage(pt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
+          const tags = [...ceilingTags(words, fpp, 1), ...givenSheetTags(ap.id, W, H)]
+          const mine = tags.filter((t) => t.code === code), others = tags.filter((t) => t.code !== code)
+          if (!mine.length) return { error: `no ${code} tag on this sheet (a code with a height under it)` }
+          type Ring = Array<{ x: number; y: number }>
+          const toPt = (r: Ring) => r.map((q) => ({ x: q.x * W, y: q.y * H }))
+          const inside = (q: { x: number; y: number }, rings: Ring[]) => pointInRegion(q, rings)
+          const held = docMarkupsRef.current.filter((m) => m.kind === 'area' && m.pageId === ap.id && m.scopeId === sc.id).map((m) => m.rings.map(toPt))
+          const kept: Array<{ rings: Ring[]; sf: number; from: string }> = []
+          const refused: Array<{ at: { x: number; y: number }; why: string }> = []
+          let traces = 0
+          const traceAt = async (q: { x: number; y: number }): Promise<{ rings: Ring[]; sf: number } | null> => {
+            if (traces >= 40) return null
+            traces++
+            const n = { x: q.x / W, y: q.y / H }, half = 60 * ft
+            const rect = { x0: Math.max(0, (q.x - half) / W), y0: Math.max(0, (q.y - half) / H), x1: Math.min(1, (q.x + half) / W), y1: Math.min(1, (q.y + half) / H) }
+            const tf = await invokeAction('trace_field', { point: n, rect })
+            const fields = Array.isArray(tf['fields']) ? tf['fields'] as Array<{ rings: Ring[]; areaSquareFeet: number | null }> : []
+            const f = fields.find((x) => inside(q, x.rings.map(toPt)))
+            if (f) return { rings: f.rings.map(toPt), sf: f.areaSquareFeet ?? 0 }
+            const ta = await invokeAction('trace_area', { point: n, sizeFeet: 40 })
+            return Array.isArray(ta['rings']) ? { rings: (ta['rings'] as Ring[]).map(toPt), sf: Number(ta['areaSquareFeet'] ?? 0) } : null
+          }
+          const otherIn = (rings: Ring[]) => others.find((o) => inside(o.at, rings))
+          for (const tag of mine) {
+            if (held.some((r) => inside(tag.at, r)) || kept.some((k) => inside(tag.at, k.rings))) continue
+            const got = await traceAt(tag.at)
+            if (!got) { refused.push({ at: tag.at, why: 'no pattern or closed room at this tag' }); continue }
+            const o = otherIn(got.rings)
+            if (o) { refused.push({ at: tag.at, why: `the ceiling traced here also holds a ${o.code} tag: draw the wall between by hand` }); continue }
+            kept.push({ ...got, from: 'tag' })
+            // Grow across light rows: past each side, the next bay of the pattern that lines up with this one.
+            for (let k = kept.length - 1; k < kept.length; k++) {
+              const ring = kept[k]!.rings[0]!
+              for (let i = 0; i < ring.length; i++) {
+                const a = ring[i]!, b = ring[(i + 1) % ring.length]!, L = Math.hypot(b.x - a.x, b.y - a.y)
+                if (L < 4 * ft) continue
+                const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L }
+                let nrm = { x: -u.y, y: u.x }
+                const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+                if (inside({ x: mid.x + nrm.x * 0.5 * ft, y: mid.y + nrm.y * 0.5 * ft }, kept[k]!.rings)) nrm = { x: -nrm.x, y: -nrm.y }
+                for (let d = 0.75; d <= 3; d += 0.75) {
+                  const q = { x: mid.x + nrm.x * d * ft, y: mid.y + nrm.y * d * ft }
+                  if (kept.some((x) => inside(q, x.rings)) || held.some((r) => inside(q, r))) break
+                  if (tags.some((t) => Math.hypot(t.at.x - q.x, t.at.y - q.y) < 1.5 * ft)) continue
+                  const nb = await traceAt(q)
+                  if (!nb || nb.sf < 4 || otherIn(nb.rings)) continue
+                  // Lines up: its extent along this side ends where this side does, within 6 in.
+                  const along = nb.rings[0]!.filter((p) => Math.abs((p.x - a.x) * nrm.x + (p.y - a.y) * nrm.y) <= 3.5 * ft).map((p) => (p.x - a.x) * u.x + (p.y - a.y) * u.y)
+                  if (along.length < 2 || Math.abs(Math.min(...along)) > 0.5 * ft || Math.abs(Math.max(...along) - L) > 0.5 * ft) continue
+                  kept.push({ ...nb, from: 'grown' })
+                  break
+                }
+                if (traces >= 40) break
+              }
+            }
+          }
+          const r5 = (x: number) => Math.round(x * 1e5) / 1e5
+          const out = kept.map((k) => ({ rings: k.rings.map((r) => r.map((q) => ({ x: r5(q.x / W), y: r5(q.y / H) }))), areaSquareFeet: Math.round(k.sf * 100) / 100, from: k.from }))
+          const total = Math.round(out.reduce((n, k) => n + k.areaSquareFeet, 0))
+          const why = `no estimator takeoff: ${code} traced from the architect's pattern at its ${mine.length} ${mine.length === 1 ? 'tag' : 'tags'}, ${out.length} ${out.length === 1 ? 'bay' : 'bays'}, ${total.toLocaleString('en-US')} sf: confirm`
+          if (params['create'] === true && out.length) {
+            const ids = out.map(() => uid())
+            const cmds = out.map((k, i) => cmdCreate({ id: ids[i]!, documentId: docIdRef.current, pageId: ap.id, scopeId: sc.id, kind: 'area', rings: k.rings, origin: 'agent', reviewState: 'accepted', content: { source: 'architect tag', why } }))
+            await runCommand(cmds.length === 1 ? cmds[0]! : cmdBatch(`${code} from its tags`, cmds))
+            return { ids, bays: out, totalSquareFeet: total, refused, why, note: 'placed as areas: show them to the person to confirm, then check_edges' }
+          }
+          return { bays: out, totalSquareFeet: total, refused, why, note: out.length ? 'call again with create:true to place these, then show the person' : 'nothing traced: draw it by hand' }
+        }
+        case 'give_tags': {
+          // Tags read off a sheet whose letters are drawn as shapes (Metcon A-121), by an agent from a screenshot or by
+          // a person: they count as the sheet's own tags for check_tags and trace_from_tag (pdfgate page.given_tags).
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          if (ap.size.width === 0) return { error: 'no page is showing' }
+          const id = String(params['scopeId'] ?? agentScope() ?? '')
+          const sc = scopesRef.current.find((x) => x.id === id)
+          if (!sc) return noScope(id)
+          if (scopeCode(sc.label) === null) return { error: `scope "${sc.label}" carries no tag code (e.g. CL05) in its label` }
+          if (!Array.isArray(params['tags'])) return { error: 'give `tags`: [{x, y, height?}] normalized, where each of this scope\'s tags sits; [] clears them' }
+          const tags = (params['tags'] as unknown[]).map((t) => {
+            const o = (t ?? {}) as Record<string, unknown>
+            return { x: Number(o['x']), y: Number(o['y']), ...(typeof o['height'] === 'string' ? { height: o['height'] } : {}) }
+          })
+          if (tags.some((t) => !(t.x >= 0 && t.x <= 1 && t.y >= 0 && t.y <= 1))) return { error: 'each tag needs x and y, normalized [0,1]' }
+          const specs = { ...sc.specifications }
+          const all = { ...(specs[GIVEN_TAGS_KEY] as Record<string, unknown> ?? {}) }
+          if (tags.length) all[ap.id] = tags; else delete all[ap.id]
+          specs[GIVEN_TAGS_KEY] = all
+          await saveScope({ ...sc, specifications: specs })
+          return { scopeId: sc.id, code: scopeCode(sc.label), page: ap.index, tags: givenTagsFrom(specs, ap.id), note: 'check_tags and trace_from_tag now count these as the sheet\'s tags' }
+        }
+        case 'check_tags': {
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          const v = viewerRef.current
+          if (!v || ap.size.width === 0) return { error: 'no page is showing' }
+          const fpp = ap.feetPerPoint
+          if (fpp === null || !(fpp > 0)) return { error: 'set the sheet\'s scale first: tags are matched within 10 ft' }
+          const W = ap.size.width, H = ap.size.height
+          const pt = v.getText(ap.index) ?? await v.requestText(ap.index, { priority: PRIORITY_THUMBNAIL })
+          const words = wordsOnPage(pt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
+          const tags = [...ceilingTags(words, fpp, 1), ...givenSheetTags(ap.id, W, H)]
+          let flattened = false
+          if (words.length < 10) { const g = await v.requestGeometry(ap.index, { priority: PRIORITY_THUMBNAIL, maxSegments: 5000 }); flattened = textFlattened(words.length, g.segments.length / 4) }
+          const areas = docMarkupsRef.current.filter((m) => m.kind === 'area' && m.pageId === ap.id && m.scopeId !== null).flatMap((m) => {
+            const sc = scopesRef.current.find((s) => s.id === m.scopeId)
+            const code = sc ? scopeCode(sc.label) : null
+            return code === null ? [] : [{ id: m.id, code, rings: m.rings.map((r) => r.map((p) => ({ x: p.x * W, y: p.y * H }))) }]
+          })
+          const n = (p: { x: number; y: number }) => ({ x: Math.round((p.x / W) * 1e4) / 1e4, y: Math.round((p.y / H) * 1e4) / 1e4 })
+          const flags = checkTags(areas, tags, fpp).map((f) => ('at' in f ? { ...f, at: n(f.at) } : f))
+          return {
+            tags: tags.map((t) => ({ code: t.code, at: n(t.at), ...(t.height !== undefined ? { height: t.height } : {}) })),
+            flags,
+            rule: flags.length === 0 ? 'every area is on its tag and every tag has an area' : 'clear every flag before hand-off',
+            ...(flattened ? { note: 'this sheet\'s letters are drawn as shapes (no text): read its tags from a screenshot and give them with give_tags' } : {}),
+          }
+        }
+        case 'check_edges': {
+          if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
+          const v = viewerRef.current
+          if (!v || ap.size.width === 0) return { error: 'no page is showing' }
+          const found = agentAreas(params)
+          if ('error' in found) return found
+          const W = ap.size.width, H = ap.size.height
+          const fpp = ap.feetPerPoint
+          const ppi = fpp !== null && fpp > 0 ? 1 / (12 * fpp) : null
+          const pad = (ppi !== null ? 48 * ppi : 24)
+          const pt = v.getText(ap.index) ?? await v.requestText(ap.index, { priority: PRIORITY_THUMBNAIL })
+          const lines: LineOverlay[] = []
+          const areas: unknown[] = []
+          let red = 0
+          for (const m of found.areas) {
+            if (m.pageId !== ap.id) continue
+            const all = m.rings.flat()
+            const clip = {
+              x0: Math.max(0, Math.min(...all.map((p) => p.x)) - pad / W), y0: Math.max(0, Math.min(...all.map((p) => p.y)) - pad / H),
+              x1: Math.min(1, Math.max(...all.map((p) => p.x)) + pad / W), y1: Math.min(1, Math.max(...all.map((p) => p.y)) + pad / H),
+            }
+            const g = await v.requestGeometry(ap.index, { clip, priority: PRIORITY_THUMBNAIL, maxSegments: 200_000 })
+            if (!g.widths || !g.pens) return { error: 'this PDF reader gives no line weights or colours, so lines cannot be told apart' }
+            const words = wordsOnPage(pt, clip).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
+            const P = new SheetLines(penSegsFromFlat(g.segments, g.widths, g.pens, ap.size), words, 24, solidsFromFlat(g.segments, g.pens, ap.size))
+            const sides = checkSides(m.rings.map((r) => r.map((p) => ({ x: p.x * W, y: p.y * H }))), P, ppi)
+            const n = (p: { x: number; y: number }) => ({ x: Math.round((p.x / W) * 1e5) / 1e5, y: Math.round((p.y / H) * 1e5) / 1e5 })
+            for (const s of sides) {
+              const ok = s.verdict === 'verified'
+              if (!ok) red++
+              const a = n(s.a), b = n(s.b)
+              lines.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, color: ok ? '#1a9a4a' : '#d1242f', opacity: 0.95, width: 3, dashed: s.verdict === 'partial' })
+            }
+            areas.push({
+              markupId: m.id,
+              sides: sides.map((s) => ({
+                ring: s.ring, side: s.side, verdict: s.verdict, why: s.why,
+                ...(s.line ? { line: [n(s.line[0]), n(s.line[1])] } : {}),
+                ...(s.matched && ppi !== null ? { offInches: Math.round((Math.abs(s.matched.offPt) / ppi) * 10) / 10 } : {}),
+                ...(s.beyond ? { beyond: s.beyond } : {}),
+              })),
+            })
+          }
+          if (params['show'] !== false) setEdgeLines({ pageId: ap.id, lines })
+          return {
+            areas, red,
+            ...(ppi === null ? { note: 'no scale on this sheet: lines were looked for within 12 pt; set the scale for a check in inches' } : {}),
+            rule: red === 0 ? 'every side sits on an architect boundary line' : 'a takeoff goes to hand-off with no red sides, or a reason for each one',
+          }
+        }
         case 'get_lines': {
           if (params['page'] !== undefined) await showPageForAgent(Number(params['page']))
           const v = viewerRef.current
@@ -10391,8 +10791,24 @@ export default function Workspace({
           // A gap wider than a third of the field would close the field itself.
           const gapFeet = Number.isFinite(gap) && gap > 0 ? gap
             : Number.isFinite(sizeFeet) && sizeFeet > 0 ? Math.min(3.5, sizeFeet / 6) : null
+          // Door leaves drawn open, small hatched symbols and strokes across the tile grid are not the room's edge
+          // (maxxit-submittals pdfgate _no_leaves, _fills, _grid_dirs): left out of the flood unless symbols: false.
+          let floodSegs: ArrayLike<number> = g.segments
+          let symbolsLeftOut: { leaves: number; fills: number; offGrid: number } | null = null
+          if (fpp !== undefined && fpp > 0 && params['symbols'] !== false) {
+            const W = ap.size.width, H = ap.size.height, n = Math.floor(g.segments.length / 4)
+            const strokes = Array.from({ length: n }, (_, i) => ({ x1: g.segments[i * 4]! * W, y1: g.segments[i * 4 + 1]! * H, x2: g.segments[i * 4 + 2]! * W, y2: g.segments[i * 4 + 3]! * H }))
+            const gridPen = g.widths && g.pens ? sheetPens(penSegsFromFlat(g.segments, g.widths, g.pens, ap.size)).ceiling : null
+            const r = withoutSymbols(strokes, fpp, { ...(g.widths ? { widths: g.widths } : {}), gridPen })
+            if (r.leaves + r.fills + r.offGrid > 0) {
+              const kept: number[] = []
+              for (let i = 0; i < n; i++) if (r.keep[i]) kept.push(g.segments[i * 4]!, g.segments[i * 4 + 1]!, g.segments[i * 4 + 2]!, g.segments[i * 4 + 3]!)
+              floodSegs = Float32Array.from(kept)
+              symbolsLeftOut = { leaves: r.leaves, fills: r.fills, offGrid: r.offGrid }
+            }
+          }
           const result = traceRegion({
-            segments: g.segments, seed: pt, page: { width: ap.size.width, height: ap.size.height },
+            segments: floodSegs, seed: pt, page: { width: ap.size.width, height: ap.size.height },
             options: {
               frameSizePoints: frame,
               ...(fpp !== undefined && fpp > 0 ? { feetPerPoint: fpp } : {}),
@@ -10408,8 +10824,10 @@ export default function Workspace({
           }
           const r5 = (n: number) => Math.round(n * 1e5) / 1e5
           // Back onto the drawing's own lines: the raster's edge is a cell or two off them.
+          // Snap to lines that can be an edge only: not dashed (overhead, grid), not a coloured mark-up, not the notes pen.
+          const snapTo = g.widths && g.pens ? snappableFlat(g.segments, g.widths, g.pens, ap.size) : g.segments
           const onLines = params['snap'] === false ? { rings: result.region, moved: 0 }
-            : snapToLinework(result.region, g.segments, { width: ap.size.width, height: ap.size.height }, Math.max(3, (frame / 512) * 2.5))
+            : snapToLinework(result.region, snapTo, { width: ap.size.width, height: ap.size.height }, Math.max(3, (frame / 512) * 2.5))
           const rings = onLines.rings.map((ring) => ring.map((p) => ({ x: r5(p.x), y: r5(p.y) })))
           const areaPts = onLines.moved > 0 ? ringsAreaPoints(onLines.rings, { width: ap.size.width, height: ap.size.height }) : result.areaPoints2
           const areaSqFt = fpp !== undefined && fpp > 0 ? Math.round(areaPts * fpp * fpp * 100) / 100 : null
@@ -10420,9 +10838,9 @@ export default function Workspace({
               id, documentId: docIdRef.current, pageId: ap.id,
               scopeId, kind: 'area', rings, origin: 'agent', reviewState: 'accepted', content: { source: 'trace' },
             }))
-            return { id, rings, areaSquareFeet: areaSqFt, holes: rings.length - 1 }
+            return { id, rings, areaSquareFeet: areaSqFt, holes: rings.length - 1, ...(symbolsLeftOut ? { symbolsLeftOut } : {}) }
           }
-          return { rings, areaSquareFeet: areaSqFt, holes: rings.length - 1, note: 'pass these rings to create_markup, or call again with create:true' }
+          return { rings, areaSquareFeet: areaSqFt, holes: rings.length - 1, ...(symbolsLeftOut ? { symbolsLeftOut } : {}), note: 'pass these rings to create_markup, or call again with create:true' }
         }
         /*
          * A hatched or patterned field (a slat, baffle or wood ceiling)

@@ -410,6 +410,7 @@ export class Viewer {
       } else {
         const g: PageGeometryResult = {
           page: m.page, segments: m.segments, segmentCount: m.segmentCount,
+          ...(m.widths && m.pens ? { widths: m.widths, pens: m.pens } : {}),
           box: m.box, clip: m.clip, pageObjects: m.pageObjects,
           pathObjects: m.pathObjects, truncated: m.truncated, ms: m.ms,
         }

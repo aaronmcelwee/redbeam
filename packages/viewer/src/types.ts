@@ -123,6 +123,9 @@ export interface PageGeometryResult {
   page: number
   segments: Float32Array
   segmentCount: number
+  /** Per segment stroke width (pt) and pen (geometry.ts PEN_*), when read. */
+  widths?: Float32Array
+  pens?: Uint32Array
   box: PageBox
   clip: NormClip
   pageObjects: number
@@ -382,6 +385,8 @@ export type WorkerResponse =
       key: string
       page: number
       segments: Float32Array
+      widths?: Float32Array
+      pens?: Uint32Array
       segmentCount: number
       box: PageBox
       clip: NormClip
