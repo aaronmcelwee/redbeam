@@ -4,6 +4,16 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.160 — 2026-12-08
+
+### Fixes for AI apps doing a takeoff
+
+- **A new scope with no product is a plain scope, not a baffle.** When an AI app made an area scope meaning to pick the product later, REDBEAM quietly made it a baffle and asked for baffle sizes. It is now a custom assembly, measured as plain square feet (or length, or count), the same as a scope made in the app.
+- **A cutout made for one scope only cuts that scope.** Where two scopes' areas overlap, an AI app adding cutouts in a batch for one scope also cut holes in the other, and a second cutout for the other scope then failed. Each cutout now cuts only the scope it names.
+- **Scales are read right when a number sits in front of them.** A drawing title like "01 1/8" = 1'-0"", or a view number on the same line as its scale, was read as a 1 1/8" or 1 3/8" scale. REDBEAM now reads only the scale (1/8", 3/8").
+- **Checking a written dimension works before a scale is set.** An AI app checking a dimension on a sheet with no scale yet got no answer; it is now checked against the scale the sheet states.
+- **A saved working copy's path uses one kind of slash.** The path an AI app got back for a working copy in a subfolder mixed backslashes and forward slashes.
+
 ## 0.3.158 — 2026-12-08
 
 ### The takeoff skill AI apps get
