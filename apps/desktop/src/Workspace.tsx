@@ -224,6 +224,7 @@ import { LIGHT_HIDDEN_SETTINGS, LIGHT_PANELS, LIGHT_REACHES, lightCommands } fro
 import { SettingsStore, browserStorage, restoreFromFile as restoreSettingsFromFile } from './settings/store.js'
 import { provideNames, signal } from './signals/install.js'
 import { SETTINGS, CATEGORY_LABEL } from './settings/registry.js'
+import { pdfHoldsEverything as holdsEverything } from './closeSave.js'
 
 /**
  * Deepest zoom, 6400%, as Bluebeam allows. It was 1000% (Aaron, 2026-11-24:
@@ -575,6 +576,16 @@ function rememberRebuiltDismissed(key: string): void {
  * while an agent switched tabs put the ask up mid-work (Aaron, 2026-11-24).
  */
 const SLOW_SAVE_MS = 15000
+
+/** Rows the store has written since it opened (SQLite's own count), or null where it cannot say. */
+async function storeChanges(db: SqlDriver): Promise<number | null> {
+  try {
+    const n = Number((await db.all<{ n: unknown }>('SELECT total_changes() AS n'))[0]?.n)
+    return Number.isFinite(n) ? n : null
+  } catch {
+    return null
+  }
+}
 /**
  * How long one answer to an AI app waits for sheets that are still being read
  * before it reports what it has and where to carry on. It is NOT a limit on
@@ -620,6 +631,12 @@ export default function Workspace({
   /** Changes made, and the count the last save into the PDF had seen. */
   const changeTickRef = useRef(0)
   const lastSaveRef = useRef<{ tick: number; kind: string; at: string } | null>(null)
+  /**
+   * The store's `total_changes()` when the PDF last took everything in it, by
+   * document: set after a save that went through with no change made while
+   * it ran. See `pdfHoldsEverything`.
+   */
+  const savedChangesRef = useRef(new Map<string, number>())
   const undoRef = useRef<UndoStack | null>(null)
   // geometry as it was when a drag began, so the edit can be undone as one step
   const dragOriginRef = useRef<Array<{ x: number; y: number }> | null>(null)
@@ -6272,6 +6289,12 @@ export default function Workspace({
         tick: out.kind === 'written' || out.kind === 'unchanged' ? tickAtStart : (lastSaveRef.current?.tick ?? -1),
         kind: out.kind, at: new Date().toISOString(),
       }
+      savedChangesRef.current.delete(docId)
+      if ((out.kind === 'written' || out.kind === 'unchanged') && changeTickRef.current === tickAtStart) {
+        const n = await storeChanges(db)
+        // Read after the merge above and the save's own bookkeeping, so neither counts as a change.
+        if (n !== null && changeTickRef.current === tickAtStart) savedChangesRef.current.set(docId, n)
+      }
       // A window that only looked has nothing to save over theirs, and nothing to say about it.
       if (out.kind === 'elsewhere' && (undoRef.current?.state.depth ?? 0) === 0) return { kind: 'unchanged' }
       const text = embedStatus(out, name)
@@ -6490,10 +6513,20 @@ export default function Workspace({
       setCopying(false)
     }
   }, [documents, projectPath, light, setStatus])
+  /** Whether closing may skip saving this PDF (closeSave.ts). */
+  const pdfHoldsEverything = useCallback(async (docId: string): Promise<boolean> => {
+    const db = dbRef.current
+    if (!light || db === null) return false
+    return holdsEverything({
+      light, lastSave: lastSaveRef.current, tick: changeTickRef.current,
+      changesAtSave: savedChangesRef.current.get(docId), changesNow: await storeChanges(db),
+    })
+  }, [light])
   /** Save the open file, then say whether it is safe to leave it. Pro: always, redbeam.db has it. */
   const saveBeforeLeaving = useCallback(async (leave: () => void, opts?: { closing?: boolean }): Promise<boolean> => {
     const id = leftDocRef.current
     if (id === null) return true
+    if (await pdfHoldsEverything(id)) return true
     const saving = saveTakeoffIntoDrawing(id)
     // Only a closing window asks while it waits; a tab change simply waits for its save.
     if (!light || opts?.closing !== true) {
@@ -6524,7 +6557,7 @@ export default function Workspace({
     }
     setUnsavedAsk({ why: lost, leave })
     return false
-  }, [light, saveTakeoffIntoDrawing])
+  }, [light, saveTakeoffIntoDrawing, pdfHoldsEverything])
   const leaveSaving = useCallback((leave: () => void) => {
     void saveBeforeLeaving(leave).then((ok) => { if (ok) leave() }, leave)
   }, [saveBeforeLeaving])
@@ -7577,6 +7610,7 @@ export default function Workspace({
   }
 
   useBridgeHost(quickView?.file ?? '', {
+    holdsEverything: () => (activeDocId === null ? Promise.resolve(true) : pdfHoldsEverything(activeDocId)),
     saveFile: projectBridge.writeExport === undefined ? undefined : (path, bytes, overwrite) => projectBridge.writeExport!(path, bytes, overwrite),
     query: async (sql, params) => {
       const db = dbRef.current

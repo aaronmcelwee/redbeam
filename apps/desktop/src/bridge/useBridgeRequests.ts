@@ -69,6 +69,8 @@ export interface BridgeActions {
   query?: (sql: string, params: unknown[]) => Promise<Record<string, unknown>[]>
   /** Write bytes to a path the agent chose (never replacing a PDF); resolves to the path written. */
   saveFile?: ((path: string, bytes: Uint8Array, overwrite: boolean) => Promise<string>) | undefined
+  /** For the window, not agents: whether the PDF already holds every change, so closing need not save it again. */
+  holdsEverything?: () => Promise<boolean>
 }
 
 /** The bytes of a base64 data URL. */

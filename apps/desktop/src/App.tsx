@@ -181,6 +181,8 @@ export default function App() {
   const quietSave = useCallback(async (file: string, withinMs: number): Promise<boolean> => {
     const host = bridgeHosts.get(file)
     if (host === undefined) return true
+    // Saved since its last change: nothing to write, and writing nothing still costs seconds.
+    if (await host.holdsEverything?.().catch(() => false)) return true
     const out = await Promise.race([
       Promise.resolve(host.invoke('save', {}, UNNAMED_CALL)).catch((): Record<string, unknown> => ({ saved: false })),
       new Promise<Record<string, unknown>>((resolve) => setTimeout(() => resolve({ saved: false }), withinMs)),
@@ -448,17 +450,27 @@ export default function App() {
   saveAllRef.current = (leave, opts) => {
     const showing = quickRef.current?.file ?? null
     const order = [...(showing === null ? [] : [showing]), ...liveRef.current.filter((f) => showing === null || !samePath(f, showing))]
+    /*
+     * The PDFs behind the one showing all save at once rather than one after
+     * another: each is its own file and its own store, and closing with five
+     * open waited for five saves in a row. Only one that could not save comes
+     * to the front, in turn, to ask.
+     */
+    const behind = new Map(order
+      .filter((f) => showing === null || !samePath(f, showing))
+      .map((f) => [f, quietSave(f, 6000)] as const))
     const step = async (i: number): Promise<boolean> => {
       const file = order[i]
       if (file === undefined) return true
-      const resume = () => { void step(i + 1).then((ok) => { if (ok) leave() }) }
+      // After a question the person took their time over: what was saved before may have changed since.
+      const resume = () => { behind.clear(); void step(i + 1).then((ok) => { if (ok) leave() }) }
       const ask = async (): Promise<boolean> => {
         const before = beforeRef.current.get(foldPath(file))
         if (before === undefined) return step(i + 1)
         return (await before(resume, opts)) ? step(i + 1) : false
       }
       if (showing !== null && samePath(file, showing)) return ask()
-      if (await quietSave(file, 6000)) return step(i + 1)
+      if (await (behind.get(file) ?? quietSave(file, 6000))) return step(i + 1)
       const tab = tabFor(tabsRef.current, file)
       if (tab === undefined) return step(i + 1)
       setQuick(tab)
