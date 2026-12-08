@@ -2307,7 +2307,7 @@
     },
     {
       "name": "redbeam_create_scope",
-      "description": "Create a scope (a product being taken off). With productType it is ready to measure; the answer lists what the product still needs. Measures are text (\"24\", \"7 1/2\") with a unit key beside them; a number is accepted and stored as text. A custom pattern can be made in the same call: send `recipe` (or specifications.patternRecipe) and the scope is made and the recipe saved on it through redbeam_save_pattern's checks, as a draft; `pattern` in the answer is save_pattern's answer. A recipe that does not check makes no scope. `primitive` with `parameters` lays the scope out by a stored primitive (redbeam_list_primitives); a primitive that does not check makes no scope.",
+      "description": "Create a scope (a product being taken off). With productType it is ready to measure; the answer lists what the product still needs. Without one (and no recipe or primitive) it is a custom_assembly measured as scopeType. Measures are text (\"24\", \"7 1/2\") with a unit key beside them; a number is accepted and stored as text. A custom pattern can be made in the same call: send `recipe` (or specifications.patternRecipe) and the scope is made and the recipe saved on it through redbeam_save_pattern's checks, as a draft; `pattern` in the answer is save_pattern's answer. A recipe that does not check makes no scope. `primitive` with `parameters` lays the scope out by a stored primitive (redbeam_list_primitives); a primitive that does not check makes no scope.",
       "inputSchema": {
         "type": "object",
         "properties": {

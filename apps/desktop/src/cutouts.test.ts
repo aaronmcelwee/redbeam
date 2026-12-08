@@ -30,6 +30,16 @@ describe('the cutter, a one-shot cut per markup', () => {
     expect(cutEdits([left], 'p1', across)).toEqual([])
   })
 
+  it('with a scope named, cuts only that scope\'s areas (#145)', () => {
+    const under = mk('a4', 'area', [sq(0.1, 0.1, 0.4, 0.4)], 's2')
+    expect(cutEdits([left, under, right], 'p0', across, { scopeId: 's1' }).map((e) => e.id)).toEqual(['a1'])
+    expect(cutEdits([left, under, right], 'p0', across, { scopeId: 's2' }).map((e) => e.id)).toEqual(['a4', 'a2'])
+    expect(cutEdits([left, under], 'p0', across, { scopeId: 's3' })).toEqual([])
+    // The same opening cut once per scope over two overlapping areas: each cut finds its own (#238).
+    const { cutBy } = cutAllEdits([left, under], [{ pageId: 'p0', ring: across, scopeId: 's1' }, { pageId: 'p0', ring: across, scopeId: 's2' }], { notch: true })
+    expect(cutBy).toEqual([['a1'], ['a4']])
+  })
+
   it('leaves one hole per area, each removed on its own', () => {
     const cut = apply([left, right, away], cutEdits([left, right, away], 'p0', across))
     const holes = cutoutsOf(cut)

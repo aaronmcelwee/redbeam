@@ -178,7 +178,7 @@ import { describeAllProducts, describeProduct, measuresAsText, missingKeys, spac
 import { ringsAreaPoints, snapToLinework, snappableFlat } from './agent/snapTrace.js'
 import { traceFieldInWorker } from './agent/fieldTraceInWorker.js'
 import { expandRing } from './agent/arcs.js'
-import { checkScale, statedScales } from './agent/statedScale.js'
+import { checkScale, statedScales, type StatedScale } from './agent/statedScale.js'
 import { agentPieceList, pieceList } from './agent/pieceList.js'
 import { openHeadlessDocument } from './project/headlessDocument.js'
 import { laneCount, PageTextPool } from './search/textPool.js'
@@ -8759,7 +8759,9 @@ export default function Workspace({
                 }
                 setStatus(`saved a working copy: ${name}`)
                 return {
-                  path, name,
+                  // One separator throughout, the system's: a folder given with
+                  // backslashes came back joined to the name with "/" (#162).
+                  path: sep === '\\' ? path.replace(/\//g, '\\') : path, name,
                   ...(params['withoutEmbeddedMarkups'] === true ? { embeddedMarkups: 'left out' } : {}),
                   note: 'the original was not changed; open this copy with redbeam_open_file and take off there',
                 }
@@ -9479,8 +9481,14 @@ export default function Workspace({
             label,
             scopeType,
             color: typeof params['color'] === 'string' ? params['color'] : '#39a2ff',
+            /*
+             * No product named: a custom assembly, measured as the scopeType
+             * given and nothing laid out, as the app's own "New ... scope"
+             * makes one. Specs with no product read as a baffle, so an area
+             * scope "to choose the product later" became a baffle (#144, #239).
+             */
             specifications: product === null
-              ? ((recipeSent !== undefined && recipeSent !== null) || primitiveSent !== null ? writeProductType(specs ?? {}, 'custom_pattern') : (specs ?? {}))
+              ? writeProductType(specs ?? {}, (recipeSent !== undefined && recipeSent !== null) || primitiveSent !== null ? 'custom_pattern' : 'custom_assembly')
               : writeProductType(specs ?? {}, product),
           }
           // In the person's PDF the new scope is the agent's to draw in, not the person's active one.
@@ -11295,8 +11303,27 @@ export default function Workspace({
             const regs = projectRegions.get(here) ?? []
             const mid = { x: (pts[0]!.x + pts[1]!.x) / 2, y: (pts[0]!.y + pts[1]!.y) / 2 }
             const reg = regs.find((r) => mid.x >= Math.min(r.rect.x0, r.rect.x1) && mid.x <= Math.max(r.rect.x0, r.rect.x1) && mid.y >= Math.min(r.rect.y0, r.rect.y1) && mid.y <= Math.max(r.rect.y0, r.rect.y1))
-            const checked = reg?.feetPerPoint ?? (targetPage === ap.index ? ap.feetPerPoint : projectCalibrations.get(here) ?? null)
-            return { sheets: out, check: { page: targetPage, sheet: sheetLabelFor(targetPage), ...(reg !== undefined ? { region: reg.id } : {}), ...checkScale(pts[0]!, pts[1]!, dim, { width: size.width, height: size.height }, checked) } }
+            const set = reg?.feetPerPoint ?? (targetPage === ap.index ? ap.feetPerPoint : projectCalibrations.get(here) ?? null)
+            /*
+             * No scale set yet: check against what the sheet states instead,
+             * so the answer says whether the stated scale is right before it
+             * is set (#153). One stated scale is checked as the scale; with
+             * several, each is checked and listed.
+             */
+            const statedHere = set !== null ? [] : ((out.find((x) => x['page'] === targetPage)?.['stated'] ?? []) as StatedScale[])
+            const distinct = [...new Map(statedHere.map((x) => [Math.round(x.feetPerPoint * 1e9), x])).values()]
+            const checked = set ?? (distinct.length === 1 ? distinct[0]!.feetPerPoint : null)
+            const result = checkScale(pts[0]!, pts[1]!, dim, { width: size.width, height: size.height }, checked)
+            const against = set !== null || 'error' in result ? {}
+              : distinct.length === 1 ? { checkedAgainst: `the stated scale ${distinct[0]!.text} (no scale is set on this sheet yet)` }
+              : distinct.length > 1 ? {
+                againstStated: distinct.map((x) => {
+                  const c = checkScale(pts[0]!, pts[1]!, dim, { width: size.width, height: size.height }, x.feetPerPoint)
+                  return { text: x.text, presetId: x.presetId, ...('error' in c ? {} : { errorPercent: c.errorPercent, agrees: c.agrees }) }
+                }),
+              }
+              : {}
+            return { sheets: out, check: { page: targetPage, sheet: sheetLabelFor(targetPage), ...(reg !== undefined ? { region: reg.id } : {}), ...result, ...against } }
           }
           return {
             sheets: out,
@@ -11368,7 +11395,7 @@ export default function Workspace({
           const pending: Markup[] = []
           // Cutouts into areas already in the PDF are cut after the loop, all
           // together, each into the shape the ones before it left.
-          const cuts: Array<{ index: number; pageId: string; ring: Polygon; pendingHit: string[]; pendingMeasure: CutMeasure }> = []
+          const cuts: Array<{ index: number; pageId: string; ring: Polygon; scopeId: string | null; pendingHit: string[]; pendingMeasure: CutMeasure }> = []
           const results: Array<Record<string, unknown>> = []
           for (let i = 0; i < list.length; i++) {
             // Each entry may name its own ZERO-based page; otherwise the sheet showing.
@@ -11381,12 +11408,14 @@ export default function Workspace({
             if ('error' in built) return { error: `markup ${i}: ${built.error}`, created: 0 }
             if (built.markup.kind === 'cutout') {
               const ring = built.markup.rings[0]!
-              const pendingEdits = cutEdits(pending, pageId, ring, { notch: true })
+              // With a scope named, only that scope's areas are cut, as create_markup does (#145, #238).
+              const named = typeof list[i]!['scopeId'] === 'string' && list[i]!['scopeId'] !== '' ? list[i]!['scopeId'] as string : null
+              const pendingEdits = cutEdits(pending, pageId, ring, { notch: true, scopeId: named })
               for (const e of pendingEdits) {
                 const m = pending.find((x) => x.id === e.id)!
                 m.rings = e.after
               }
-              cuts.push({ index: i, pageId, ring, pendingHit: pendingEdits.map((e) => e.id), pendingMeasure: measureCut(ring, pendingEdits) })
+              cuts.push({ index: i, pageId, ring, scopeId: named, pendingHit: pendingEdits.map((e) => e.id), pendingMeasure: measureCut(ring, pendingEdits) })
               results.push({ index: i, kind: 'cutout' })
               continue
             }
@@ -11401,7 +11430,7 @@ export default function Workspace({
           const { edits, cutBy, measured } = cutAllEdits(docMarkupsRef.current, cuts, { notch: true })
           for (let k = 0; k < cuts.length; k++) {
             const hit = [...cuts[k]!.pendingHit, ...cutBy[k]!]
-            if (hit.length === 0) return { error: `markup ${cuts[k]!.index}: the cutout crosses no area on this sheet`, created: 0 }
+            if (hit.length === 0) return { error: `markup ${cuts[k]!.index}: the cutout crosses no area ${cuts[k]!.scopeId === null ? '' : 'of that scope '}on this sheet`, created: 0 }
             const row = results.find((r) => r['index'] === cuts[k]!.index)!
             row['cut'] = hit
             /*

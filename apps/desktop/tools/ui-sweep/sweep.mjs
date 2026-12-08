@@ -2024,6 +2024,43 @@ const STEPS = [
     for (const reg of regions) await act('delete_scale_region', { id: reg.id })
     return problems
   }],
+  /*
+   * create_scope with no product makes a plain custom assembly, not a baffle
+   * (#144, #239); create_markups cutouts with a scopeId cut only that scope's
+   * areas, so the same opening for two overlapping scopes lands once in each
+   * (#145, #238).
+   */
+  ['scoped-cutouts', async (page) => {
+    const problems = []
+    await page.goto(view(FILE))
+    await page.locator('.sheetrow, [data-page]').first().waitFor({ timeout: 20000 })
+    await page.waitForTimeout(1500)
+    const act = (name, params) => page.evaluate(([a, b]) => window.__sweepAgent(null, 'invoke_ui_action', { action: a, ...b }), [name, params ?? {}])
+    await act('go_to_page', { page: 0 })
+    const a = await act('create_scope', { label: 'CUT-A', scopeType: 'area' })
+    const b = await act('create_scope', { label: 'CUT-B', scopeType: 'area' })
+    if (typeof a.scopeId !== 'string' || typeof b.scopeId !== 'string') return [`scoped-cutouts: could not add scopes: ${JSON.stringify(a).slice(0, 160)}`]
+    const listed = (await act('list_scopes', {})).scopes ?? []
+    const madeA = listed.find((x) => x.scopeId === a.scopeId || x.id === a.scopeId)
+    const productA = madeA?.productType ?? madeA?.specifications?.productType
+    if (productA !== 'custom_assembly') problems.push(`scoped-cutouts: an area scope with no productType came out as ${JSON.stringify(productA)}, not custom_assembly`)
+    const rect = (x0, y0, x1, y1) => [[{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }]]
+    await act('create_markup', { kind: 'area', scopeId: a.scopeId, rings: rect(0.2, 0.2, 0.4, 0.4) })
+    await act('create_markup', { kind: 'area', scopeId: b.scopeId, rings: rect(0.2, 0.2, 0.4, 0.4) })
+    const hole = rect(0.25, 0.25, 0.28, 0.28)
+    const r = await act('create_markups', { markups: [{ kind: 'cutout', scopeId: a.scopeId, rings: hole }, { kind: 'cutout', scopeId: b.scopeId, rings: hole }] })
+    if (r.error !== undefined) problems.push(`scoped-cutouts: one cutout per scope failed: ${r.error}`)
+    else {
+      const rows = (r.results ?? r.markups ?? []).filter((x) => x.kind === 'cutout')
+      if (rows.length !== 2 || rows.some((x) => (x.cut ?? []).length !== 1)) problems.push(`scoped-cutouts: each cutout should cut one area: ${JSON.stringify(rows).slice(0, 240)}`)
+    }
+    for (const sc of [a, b]) {
+      const ms = (await act('list_markups', { scopeId: sc.scopeId })).markups ?? []
+      for (const m of ms) await act('delete_markup', { id: m.id ?? m.markupId })
+      await act('archive_scope', { scopeId: sc.scopeId })
+    }
+    return problems
+  }],
   ['bulk-delete', async (page) => {
     const problems = []
     await page.goto(view(FILE))

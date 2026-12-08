@@ -57,6 +57,24 @@ function boxOf(runs: Runs | undefined, at: number, end: number): NormBox | null 
   }
 }
 
+/**
+ * Whether the whole-inch part of a mixed-number scale ("1 1/2\"") is part of
+ * the scale. Real scales have a small whole part written without a leading
+ * zero (1 1/2", 1-1/2"); and when the words' boxes are known, the whole part
+ * sits beside the fraction on the same line, not a gap of words away.
+ */
+function wholeInchBelongs(whole: string, at: number, fractionAt: number, runs: Runs | undefined): boolean {
+  if (whole.startsWith('0') || Number(whole) > 3) return false
+  if (!runs) return true
+  const a = runs.find((r) => r.start <= at && r.start + r.length > at)
+  const b = runs.find((r) => r.start <= fractionAt && r.start + r.length > fractionAt)
+  if (a === undefined || b === undefined || a === b) return true
+  const h = Math.max(a.y1 - a.y0, b.y1 - b.y0)
+  if (!(h > 0)) return true
+  if (Math.abs((a.y0 + a.y1) / 2 - (b.y0 + b.y1) / 2) > h * 0.6) return false
+  return b.x0 - a.x1 <= h * 1.5
+}
+
 export function statedScales(page: { text: string; runs?: Runs }): { scales: StatedScale[]; notes: StatedScaleNote[] } {
   const text = norm(page.text)
   const scales: StatedScale[] = []
@@ -75,6 +93,21 @@ export function statedScales(page: { text: string; runs?: Runs }): { scales: Sta
     })
   }
   for (const m of text.matchAll(ARCH)) {
+    const at = m.index!
+    const whole = /^(\d+) (?=\d+\/\d+$)/.exec(m[1]!)
+    if (whole !== null && !wholeInchBelongs(whole[1]!, at, at + whole[1]!.length + 1, page.runs)) {
+      /*
+       * A mixed number whose whole part is another word: a detail number
+       * before the scale ("01 1/8\" = 1'-0\"", #156), or a view's number in
+       * its title bubble on the same line as the scale ("1 ... 3/8\" = 1'-0\"",
+       * #227). Read the fraction alone.
+       */
+      const from = at + whole[0].length
+      const drawIn = frac(m[1]!.slice(whole[0].length))
+      const feet = Number(m[2]) + (m[3] !== undefined ? Number(m[3]) / 12 : 0)
+      if (drawIn !== null && drawIn > 0 && feet > 0) push(from, at + m[0].length, feet / drawIn)
+      continue
+    }
     const drawIn = frac(m[1]!)
     const feet = Number(m[2]) + (m[3] !== undefined ? Number(m[3]) / 12 : 0)
     if (drawIn === null || drawIn <= 0 || feet <= 0) continue
