@@ -4,7 +4,7 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
-## 0.3.159 — 2026-12-08
+## 0.3.161 — 2026-12-08
 
 ### Closing REDBEAM
 
