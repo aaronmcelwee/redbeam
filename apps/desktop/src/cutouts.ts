@@ -120,10 +120,13 @@ export function cutRings(rings: readonly Polygon[], ring: Polygon, notch = false
  * it inside its outline taken out (a hole, or a notch in its outline). An
  * area the cut misses is left alone, and so is one it would swallow whole.
  */
-export function cutEdits(markups: readonly Markup[], pageId: string, ring: Polygon, opts: { notch?: boolean } = {}): GeometryEdit[] {
+export function cutEdits(markups: readonly Markup[], pageId: string, ring: Polygon, opts: { notch?: boolean, scopeId?: string | null } = {}): GeometryEdit[] {
   const out: GeometryEdit[] = []
+  const scope = opts.scopeId ?? null
   for (const m of realOnly(markups)) {
     if (m.kind !== 'area' || m.pageId !== pageId) continue
+    // A cut named for one scope is not an opening in the scope beside it (#145).
+    if (scope !== null && m.scopeId !== scope) continue
     const after = cutRings(m.rings, ring, opts.notch ?? false)
     if (after === null) continue
     out.push({ id: m.id, before: copy(m.rings), after })
@@ -138,7 +141,7 @@ export function cutEdits(markups: readonly Markup[], pageId: string, ring: Polyg
  * kept only the last cut of each area (Coinbase blind test, 2026-11-27:
  * three cutouts reported "cut", one stored).
  */
-export function cutAllEdits(markups: readonly Markup[], cuts: ReadonlyArray<{ pageId: string, ring: Polygon }>, opts: { notch?: boolean } = {}): { edits: GeometryEdit[], cutBy: string[][], measured: CutMeasure[] } {
+export function cutAllEdits(markups: readonly Markup[], cuts: ReadonlyArray<{ pageId: string, ring: Polygon, scopeId?: string | null }>, opts: { notch?: boolean } = {}): { edits: GeometryEdit[], cutBy: string[][], measured: CutMeasure[] } {
   const now = new Map<string, Markup>()
   for (const m of realOnly(markups)) if (m.kind === 'area') now.set(m.id, m)
   const first = new Map<string, Region>()
@@ -146,7 +149,7 @@ export function cutAllEdits(markups: readonly Markup[], cuts: ReadonlyArray<{ pa
   const measured: CutMeasure[] = []
   for (const c of cuts) {
     const hit: string[] = []
-    const edits = cutEdits([...now.values()], c.pageId, c.ring, opts)
+    const edits = cutEdits([...now.values()], c.pageId, c.ring, { ...opts, scopeId: c.scopeId ?? null })
     measured.push(measureCut(c.ring, edits))
     for (const e of edits) {
       if (!first.has(e.id)) first.set(e.id, e.before)

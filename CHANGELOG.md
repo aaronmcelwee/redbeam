@@ -10,6 +10,16 @@ All are unsigned; SmartScreen will ask once.
 
 - **REDBEAM closes straight away when your work is already saved.** Closing used to save every open PDF again, one after another, even when REDBEAM had already saved each change by itself. Each of those saves took about 14 seconds on average (up to a minute and a half on a big set), so with a few PDFs open the window could hang around for a minute before it went. Now a PDF that has been saved since its last change is left alone, and the ones that do still need saving are saved together instead of in turn. Unsaved work is still saved before the window goes, exactly as before.
 
+## 0.3.160 — 2026-12-08
+
+### Fixes for AI apps doing a takeoff
+
+- **A new scope with no product is a plain scope, not a baffle.** When an AI app made an area scope meaning to pick the product later, REDBEAM quietly made it a baffle and asked for baffle sizes. It is now a custom assembly, measured as plain square feet (or length, or count), the same as a scope made in the app.
+- **A cutout made for one scope only cuts that scope.** Where two scopes' areas overlap, an AI app adding cutouts in a batch for one scope also cut holes in the other, and a second cutout for the other scope then failed. Each cutout now cuts only the scope it names.
+- **Scales are read right when a number sits in front of them.** A drawing title like "01 1/8" = 1'-0"", or a view number on the same line as its scale, was read as a 1 1/8" or 1 3/8" scale. REDBEAM now reads only the scale (1/8", 3/8").
+- **Checking a written dimension works before a scale is set.** An AI app checking a dimension on a sheet with no scale yet got no answer; it is now checked against the scale the sheet states.
+- **A saved working copy's path uses one kind of slash.** The path an AI app got back for a working copy in a subfolder mixed backslashes and forward slashes.
+
 ## 0.3.158 — 2026-12-08
 
 ### The takeoff skill AI apps get
