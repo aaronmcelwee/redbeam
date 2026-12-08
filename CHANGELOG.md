@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.158 — 2026-12-08
+
+### The takeoff skill AI apps get
+
+- **AI apps get the team's current takeoff skill.** The precon-takeoff skill REDBEAM hands to Claude and ChatGPT at the start of a session now comes from the team's shared Maxxit skills, the one copy everyone edits. It adds the newer takeoff rules: read every keynote and general note on a ceiling plan before measuring, check every traced side against the architect's lines, measure every tagged ceiling, and leave the takeoff ready for the shop-drawing submittal.
+
 ## 0.3.157 — 2026-12-07
 
 ### Tabs

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Keeps copies of Aaron's Claude account skills in step with the master.
+// Keeps copies of the Maxxit skills in step with their master.
 //
-// The account skill is the only place the skill is edited. Every copy carries a
+// Aaron, 2026-12-08: the aaronmcelwee/maxxit-skills repo is canonical. Its
+// plugins/<plugin>/skills/<name>/SKILL.md on main is the only place a skill is edited. Every copy carries a
 // stamp naming the master version it was made from: its date and a fingerprint
 // of the master's text. Removing the stamp from a copy must give back the
 // master text exactly, so a copy whose text no longer matches its own stamp was
@@ -18,7 +19,7 @@ import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const STAMP = /^master: .*\n/m
-const NOTION_STAMP = /^(?:---\s*\n+)?.*Synced from Aaron's Claude skill.*$/m
+const NOTION_STAMP = /^(?:---\s*\n+)?.*Synced from (?:Aaron's Claude skill|maxxit-skills).*$/m
 
 /** Line endings and trailing spaces never count as a change. */
 export const normalize = (text) => text.replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').replace(/\s+$/, '') + '\n'
@@ -97,7 +98,7 @@ export const loose = (text) => {
 export const notionBody = (master, date) => {
   const { meta, body } = frontMatter(master)
   const page = `> ${meta.description ?? ''}\n\n${body.replace(/^(\d+[a-z])\. \*\*/gm, '   - **$1. ')}`
-  return `${page}\n---\n\n_Synced from Aaron's Claude skill \`${meta.name}\` · master ${date} · sha256:${fingerprint(master)} · text:${loose(page)} · edit the Claude skill, not this page._\n`
+  return `${page}\n---\n\n_Synced from maxxit-skills \`${meta.name}\` · master ${date} · sha256:${fingerprint(master)} · text:${loose(page)} · edit the skill in aaronmcelwee/maxxit-skills, not this page._\n`
 }
 
 /** The stamp a Notion page carries, or null. */
