@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { noteFromAgent, noteStyle, refitLeaderText } from './agentNotes.js'
+import { noteFromAgent, noteRings, noteStyle, refitLeaderText } from './agentNotes.js'
 import { defaultNoteContent } from '../tools/noteGeometry.js'
 
 const page = { width: 1000, height: 800 }
@@ -58,5 +58,20 @@ describe('an agent restyles a comment markup', () => {
     const rect = noteFromAgent({ shape: 'rect', rect: { x0: 0.1, y0: 0.1, x1: 0.2, y1: 0.2 } }, page)
     if ('error' in rect) throw new Error(rect.error)
     expect(refitLeaderText(rect.rings, rect.content, page)).toBe(rect.rings)
+  })
+})
+
+describe('an agent reshapes a comment markup (#224)', () => {
+  const box = [[{ x: 0.1, y: 0.2 }, { x: 0.3, y: 0.2 }, { x: 0.3, y: 0.25 }, { x: 0.1, y: 0.25 }]]
+  it('takes new rings for a text box, as a string or an array', () => {
+    const wider = [[{ x: 0.1, y: 0.2 }, { x: 0.4, y: 0.2 }, { x: 0.4, y: 0.27 }, { x: 0.1, y: 0.27 }]]
+    expect(noteRings(wider, box)).toEqual(wider)
+    expect(noteRings(JSON.stringify(wider), box)).toEqual(wider)
+  })
+  it('needs as many rings as the note has, each normalized', () => {
+    const callout = [box[0]!, [{ x: 0.3, y: 0.22 }, { x: 0.5, y: 0.1 }], box[0]!]
+    expect(noteRings(box, callout)).toHaveProperty('error')
+    expect(noteRings([[{ x: 120, y: 300 }, { x: 400, y: 300 }]], box)).toHaveProperty('error')
+    expect(noteRings([], box)).toHaveProperty('error')
   })
 })

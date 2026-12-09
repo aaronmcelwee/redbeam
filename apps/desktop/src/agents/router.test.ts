@@ -173,6 +173,24 @@ describe('where a call lands', () => {
     await act(A, 'list_markups')
     expect(w.log.at(-1)!.file).toBe(MINE)
   })
+  it('tells two open PDFs with the same name apart: its own one, else a refusal naming both paths (#159)', async () => {
+    const X = 'C:\\Jobs\\01636\\human_takeoff_drawing.pdf', Y = 'C:\\Jobs\\01637\\human_takeoff_drawing.pdf'
+    const { w, call, act } = world({ tabs: [lightFileOf(MINE), lightFileOf(Y)] })
+    // Its own of the two: that one, by bare name, even with another PDF current.
+    await call(A, 'open_file', { path: X, wait: true })
+    await call(A, 'open_file', { path: 'C:\\Jobs\\Working copy.pdf', wait: true })
+    expect(await act(A, 'list_scopes', { file: 'human_takeoff_drawing.pdf' })).not.toHaveProperty('error')
+    expect(w.log.at(-1)!.file).toBe(X)
+    // Neither is another session's: refused, with the full paths to choose from.
+    const before = w.log.length
+    const refused = await act(B, 'list_scopes', { file: 'human_takeoff_drawing.pdf' })
+    expect(String(refused?.['error'])).toContain('2 open PDFs are named human_takeoff_drawing.pdf')
+    expect(refused?.['files']).toEqual([Y, X])
+    expect(w.log.length).toBe(before)
+    // The full path still reaches either.
+    await act(A, 'list_scopes', { file: Y })
+    expect(w.log.at(-1)!.file).toBe(Y)
+  })
   it('asks for `file` on writes and BOM reads once a session has two PDFs open (#135)', async () => {
     const { w, call, act } = world()
     await call(A, 'open_file', { path: 'C:\\Jobs\\Tower A.pdf', wait: true })

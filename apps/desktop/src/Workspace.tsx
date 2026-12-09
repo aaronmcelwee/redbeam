@@ -214,7 +214,8 @@ import {
   type ReportDraft, type ReportKind,
 } from './report/report.js'
 import { RELEASES } from './whatsnew/changelogSource.js'
-import { noteFromAgent, noteStyle, refitLeaderText, roughMeasure } from './agents/agentNotes.js'
+import { onAreaEdge } from './agent/areaEdge.js'
+import { noteFromAgent, noteRings, noteStyle, refitLeaderText, roughMeasure } from './agents/agentNotes.js'
 import { reportForAgent, suggestForAgent, whatsNewForAgent } from './agents/appWide.js'
 import { APP_VERSION } from './update/updates.js'
 import { UpdateChip } from './update/UpdateChip.js'
@@ -10188,7 +10189,15 @@ export default function Workspace({
             if (params['rings'] === undefined && params['dx'] === undefined && params['dy'] === undefined) return { id, kind: 'note', content: next }
           }
           let after: Markup['rings']
-          if (params['rings'] !== undefined) {
+          // A comment markup's own rings, ring for ring (#224); its text/style edit above may have refitted them.
+          const live = docMarkupsRef.current.find((x) => x.id === id) ?? m
+          if (params['rings'] !== undefined && m.kind === 'note') {
+            const next = noteRings(params['rings'], live.rings)
+            if ('error' in next) return next
+            after = next
+          } else if (params['rings'] !== undefined && m.kind === 'annot') {
+            return { error: 'a markup from Bluebeam or another app is held as it was drawn; it can be moved with dx/dy or recoloured, not reshaped' }
+          } else if (params['rings'] !== undefined) {
             const built = agentMarkup({ kind: m.kind, rings: params['rings'], ...(m.scopeId !== null ? { scopeId: m.scopeId } : {}) }, m.documentId, m.pageId)
             if ('error' in built) return built
             after = built.markup.rings
@@ -10197,10 +10206,10 @@ export default function Workspace({
             if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) {
               return { error: 'update_markup needs `rings` (the new shape) or `dx`/`dy` (a move, normalized)' }
             }
-            after = m.rings.map((r) => r.map((p) => ({ x: p.x + dx, y: p.y + dy })))
+            after = live.rings.map((r) => r.map((p) => ({ x: p.x + dx, y: p.y + dy })))
             if (after.some((r) => r.some((p) => p.x < -0.05 || p.x > 1.05 || p.y < -0.05 || p.y > 1.05))) return { error: 'that move takes it off the sheet' }
           }
-          await runCommand(cmdEditGeometry(id, m.rings, after, params['rings'] !== undefined ? 'reshape' : 'move', { documentId: m.documentId, pageId: m.pageId }, 'agent'))
+          await runCommand(cmdEditGeometry(id, live.rings, after, params['rings'] !== undefined ? 'reshape' : 'move', { documentId: m.documentId, pageId: m.pageId }, 'agent'))
           return { id, kind: m.kind, vertices: after[0]?.length ?? 0, holes: Math.max(0, after.length - 1) }
         }
         /* Bring scopes, or the whole takeoff, in from another PDF by path. */
@@ -10707,7 +10716,8 @@ export default function Workspace({
               if (pt === null) return { error: 'point mode needs `point` {x,y}, normalized' }
               // Exactly where it was put: point mode never snaps to a corner or an
               // edge (#178); corner and edge modes are for that.
-              if (!pointInRegion(pt, m.rings)) return { error: `that point is outside area ${m.id}; give a point inside it, or use mode corner or edge` }
+              // A point on the edge is in (#236): the field edge is where a layout usually starts.
+              if (!pointInRegion(pt, m.rings) && !onAreaEdge(m.rings, pt, pageBox)) return { error: `that point is outside area ${m.id}; give a point inside it, or use mode corner or edge` }
               p = { x: pt.x, y: pt.y }
             } else {
               return { error: 'mode must be point, corner, edge, center, grid or auto' }
@@ -15887,7 +15897,7 @@ function bridgeRect(v: unknown): { x0: number; y0: number; x1: number; y1: numbe
 
 /** Writes that act on the sheet showing: a `page` input shows that sheet first. */
 const PAGE_BOUND = new Set([
-  'create_markup', 'set_calibration', 'set_scope_direction', 'set_pattern_origin', 'set_pattern_direction',
+  'create_markup', 'create_note', 'set_calibration', 'set_scope_direction', 'set_pattern_origin', 'set_pattern_direction',
   'begin_scale_region', 'zoom_to_region',
 ])
 

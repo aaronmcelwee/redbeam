@@ -2061,6 +2061,39 @@ const STEPS = [
     }
     return problems
   }],
+  /*
+   * Agent notes and pattern starts (0.3.164): create_note lands on the page
+   * it names, not the one showing (#225); a text box is resized with
+   * update_markup rings (#224); a pattern start picked exactly on an area's
+   * edge is taken (#236).
+   */
+  ['agent-notes', async (page) => {
+    const problems = []
+    await page.goto(view(FILE))
+    await page.locator('.sheetrow, [data-page]').first().waitFor({ timeout: 20000 })
+    await page.waitForTimeout(1500)
+    const act = (name, params) => page.evaluate(([a, b]) => window.__sweepAgent(null, 'invoke_ui_action', { action: a, ...b }), [name, params ?? {}])
+    await act('go_to_page', { page: 0 })
+    const made = await act('create_note', { shape: 'text', page: 1, rect: { x0: 0.1, y0: 0.1, x1: 0.3, y1: 0.14 }, text: 'Sweep note' })
+    if (made.error !== undefined) return [`agent-notes: create_note failed: ${made.error}`]
+    if (made.page !== 1) problems.push(`agent-notes: create_note with page 1 landed on page ${made.page}`)
+    const wider = [[{ x: 0.1, y: 0.1 }, { x: 0.4, y: 0.1 }, { x: 0.4, y: 0.15 }, { x: 0.1, y: 0.15 }]]
+    const resized = await act('update_markup', { id: made.id, rings: wider, fontPt: 8 })
+    if (resized.error !== undefined) problems.push(`agent-notes: update_markup rings on a text box failed: ${resized.error}`)
+    await act('delete_markup', { id: made.id })
+    await act('go_to_page', { page: 0 })
+    await act('set_page_scale', { presetId: 'arch-1-8', pages: [0] })
+    const sc = await act('create_scope', { label: 'EDGE-P', productType: 'panels' })
+    if (typeof sc.scopeId !== 'string') return [...problems, `agent-notes: could not add a panels scope: ${JSON.stringify(sc).slice(0, 160)}`]
+    const area = await act('create_markup', { kind: 'area', scopeId: sc.scopeId, rings: [[{ x: 0.2, y: 0.2 }, { x: 0.5, y: 0.2 }, { x: 0.5, y: 0.5 }, { x: 0.2, y: 0.5 }]] })
+    const set = await act('set_pattern_origin', { scopeId: sc.scopeId, markupId: area.id, mode: 'point', point: { x: 0.5, y: 0.35 } })
+    if (set.error !== undefined) problems.push(`agent-notes: a pattern start on the area's edge was refused: ${set.error}`)
+    const out = await act('set_pattern_origin', { scopeId: sc.scopeId, markupId: area.id, mode: 'point', point: { x: 0.1, y: 0.35 } })
+    if (out.error === undefined) problems.push('agent-notes: a pattern start well outside the area was taken')
+    await act('delete_markup', { id: area.id })
+    await act('archive_scope', { scopeId: sc.scopeId })
+    return problems
+  }],
   ['bulk-delete', async (page) => {
     const problems = []
     await page.goto(view(FILE))

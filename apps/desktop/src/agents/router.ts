@@ -24,7 +24,7 @@
 import { reportForAgent, suggestForAgent, whatsNewForAgent } from './appWide.js'
 import { RELEASES } from '../whatsnew/changelogSource.js'
 import { type BridgeActions, type BridgeRequest, type CallContext, runOnHost, UNNAMED_CALL } from '../bridge/useBridgeRequests.js'
-import { agentTabs, samePath, tabFor, tabNamed, type LightFile } from '../lightTabs.js'
+import { agentTabs, samePath, tabFor, tabNamed, tabsWithName, type LightFile } from '../lightTabs.js'
 import { signal } from '../signals/install.js'
 import { pause } from './wait.js'
 import { type Agent, type AgentIdentity, callPage, callPoint, callWrites, describeCall, type EndedBy, identityOf, type RosterStore } from './roster.js'
@@ -214,6 +214,20 @@ export class BridgeRouter {
         return this.endSession(agent.id, 'agent', line(params['summary']), keep)
       }
     }
+    /*
+     * A bare file name that two open tabs share (#159): the one this session
+     * opened or has worked in, when that is one of them; otherwise refused,
+     * naming the paths, rather than guessed or sent to the wrong window.
+     */
+    if (named !== '' && tabNamed(this.deps.tabs(), named) === undefined) {
+      const same = tabsWithName(this.deps.tabs(), named)
+      if (same.length > 1 && this.ownOf(agent, same) === undefined) {
+        return {
+          error: `${same.length} open PDFs are named ${nameOf(named)}; pass the full path of the one you mean as \`file\``,
+          files: same.map((t) => t.file),
+        }
+      }
+    }
     const tab = this.target(agent, named)
     /*
      * A session with no PDF of its own yet, asking what is open, is answered
@@ -334,7 +348,7 @@ export class BridgeRouter {
   private target(agent: Agent | null, named: string): LightFile | null {
     const tabs = this.deps.tabs()
     if (named !== '') {
-      const hit = tabNamed(tabs, named)
+      const hit = tabNamed(tabs, named) ?? this.ownOf(agent, tabsWithName(tabs, named))
       if (hit !== undefined) return hit
       // A document id, or a file that is not open: the workspace it lands in
       // says so, naming what it is showing (Workspace.tsx `file`).
@@ -348,6 +362,16 @@ export class BridgeRouter {
     }
     const showing = this.deps.showing()
     return showing === null ? null : (tabFor(tabs, showing) ?? null)
+  }
+
+  /** Of `candidates`, the single one that is this session's: its own tab, its current PDF, or one it has called into. */
+  private ownOf(agent: Agent | null, candidates: readonly LightFile[]): LightFile | undefined {
+    if (agent === null || candidates.length < 2) return undefined
+    const seen = this.filesSeen.get(agent.id) ?? new Set<string>()
+    const mine = candidates.filter((t) => t.owner === agent.id
+      || (agent.current !== null && samePath(agent.current, t.file))
+      || seen.has(t.file.replace(/\\/g, '/').toLowerCase()))
+    return mine.length === 1 ? mine[0] : undefined
   }
 
   private context(agent: Agent | null, file: string): CallContext {

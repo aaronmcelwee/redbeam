@@ -165,3 +165,28 @@ export function refitLeaderText(
   out[at] = boxAtTail(line[0]!, line[1]!, size.w / (page.width || 1), size.h / (page.height || 1))
   return out
 }
+
+/**
+ * A note's new rings from update_markup (#224): the shape as the agent
+ * gives it, ring for ring in place of the note's own, so a text box or a
+ * cloud can be resized without being made again. Notes keep their rings in
+ * a set order by shape (a Cloud+ is cloud, leader, text box), so the count
+ * must match what the note has; each vertex is normalized like every call.
+ */
+export function noteRings(v: unknown, before: Rings): Rings | { error: string } {
+  let raw = v
+  if (typeof raw === 'string') { try { raw = JSON.parse(raw) } catch { raw = null } }
+  if (!Array.isArray(raw) || raw.length === 0) return { error: 'rings must be [[{x,y}, …], …] in NORMALIZED [0,1] page coordinates' }
+  if (raw.length !== before.length) {
+    return { error: `this note has ${before.length} ring${before.length === 1 ? '' : 's'} (a Cloud+ is cloud, leader and text box; a leader is line and text box); give the same number, in that order` }
+  }
+  const out: Rings = []
+  for (let i = 0; i < raw.length; i++) {
+    const ring = points(raw[i])
+    if (ring === null) return { error: `ring ${i}: each vertex must be {x,y}, normalized [0,1]` }
+    const min = Math.min(2, before[i]!.length)
+    if (ring.length < min) return { error: `ring ${i} needs at least ${min} vertices` }
+    out.push(ring)
+  }
+  return out
+}

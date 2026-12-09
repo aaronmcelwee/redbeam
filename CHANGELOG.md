@@ -4,6 +4,15 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.164 — 2026-12-09
+
+### Fixes for AI apps doing a takeoff
+
+- **A comment an AI app adds lands on the sheet it names.** Adding several notes to different sheets in one go put every one on the sheet the AI app happened to be on. Each note now goes on the sheet it was meant for.
+- **An AI app can resize a text box or cloud it added.** Giving a comment markup a new shape failed with an error, so a text box whose words were cut off could only be deleted and made again. It can now be reshaped in place.
+- **A layout can start exactly on the edge of an area.** Picking the start point right on the field's edge, the usual place to start, was refused as "outside the area". A point on the edge is now accepted.
+- **Two open PDFs with the same file name are told apart.** When two tabs held files with the same name from different folders, an AI app naming the file was sent to the wrong PDF and told to open it. It now goes to the one it was working in, or is asked to give the full path.
+
 ## 0.3.163 — 2026-12-09
 
 ### Closing REDBEAM
