@@ -1,12 +1,12 @@
 ---
 name: "precon-takeoff"
 description: "Use after precon intake is approved: define each scope from the drawings for the user's sign-off, then do the RedBeam takeoff with layouts, quantities, detail and finish call-outs."
-master: "2026-12-08 sha256:0d41f958c955"
+master: "2026-12-09 sha256:902e5d867c5f"
 ---
 
 # Precon takeoff
 
-**Needs:** REDBEAM (Settings › Claude and ChatGPT › **Let AI apps use REDBEAM** on, then **Add to Claude**) and the project folder connected with **Add folder**. If something is missing, say which and point the user to the `maxxit:maxxit-setup` skill rather than working around it.
+**Needs:** REDBEAM (Settings › Claude and ChatGPT › **Let AI apps use REDBEAM** on, then **Add to Claude**) and the project folder connected with **Add folder**. If something is missing, say which and run `maxxit:maxxit-setup` in check mode for this skill ("check precon-takeoff") rather than working around it.
 
 Step 2 of the Maxxit estimating codex. It starts from a scope brief that the user approved in `precon-intake`. It has two gates:
 
