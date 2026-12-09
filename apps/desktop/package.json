@@ -1,6 +1,6 @@
 {
   "name": "@redbeam/desktop",
-  "version": "0.3.161",
+  "version": "0.3.163",
   "private": true,
   "type": "module",
   "scripts": {

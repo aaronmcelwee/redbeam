@@ -4,11 +4,17 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
-## 0.3.161 — 2026-12-08
+## 0.3.163 — 2026-12-09
 
 ### Closing REDBEAM
 
 - **REDBEAM closes straight away when your work is already saved.** Closing used to save every open PDF again, one after another, even when REDBEAM had already saved each change by itself. Each of those saves took about 14 seconds on average (up to a minute and a half on a big set), so with a few PDFs open the window could hang around for a minute before it went. Now a PDF that has been saved since its last change is left alone, and the ones that do still need saving are saved together instead of in turn. Unsaved work is still saved before the window goes, exactly as before.
+
+## 0.3.162 — 2026-12-09
+
+### The takeoff skill AI apps get
+
+- **When something is missing, the skill now checks setup for you.** If REDBEAM's AI control or the project folder isn't connected, the precon-takeoff skill now runs the Maxxit setup check for takeoff ("check precon-takeoff") instead of only pointing to the setup skill. Synced from the team skills repo (fingerprint 902e5d867c5f).
 
 ## 0.3.160 — 2026-12-08
 
