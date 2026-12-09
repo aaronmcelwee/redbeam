@@ -1190,7 +1190,7 @@
               "grid",
               "auto"
             ],
-            "description": "For set_pattern_origin: point (start exactly at `point`, inside the area), corner (the area's corner named by `corner`, or the one nearest `point`), edge (the point on the area's edge nearest `point`, so the first member sits on that edge or line), center (the middle of the area), grid (the crossing of the grid DRAWN in the area nearest `point`, else nearest the corner the layout starts from or `corner`; the answer gives the grid's angle and module and how far the start moved), auto (clear it; the layout chooses the best start)."
+            "description": "For set_pattern_origin: point (start exactly at `point`, inside the area or on its edge), corner (the area's corner named by `corner`, or the one nearest `point`), edge (the point on the area's edge nearest `point`, so the first member sits on that edge or line), center (the middle of the area), grid (the crossing of the grid DRAWN in the area nearest `point`, else nearest the corner the layout starts from or `corner`; the answer gives the grid's angle and module and how far the start moved), auto (clear it; the layout chooses the best start)."
           },
           "point": {
             "type": "object",
@@ -3822,7 +3822,7 @@
               "center",
               "auto"
             ],
-            "description": "For set_pattern_origin: point (start exactly at `point`, inside the area), corner (the area's corner named by `corner`, or the one nearest `point`), edge (the point on the area's edge nearest `point`, so the first member sits on that edge or line), center (the middle of the area), auto (clear it; the layout chooses the best start)."
+            "description": "For set_pattern_origin: point (start exactly at `point`, inside the area or on its edge), corner (the area's corner named by `corner`, or the one nearest `point`), edge (the point on the area's edge nearest `point`, so the first member sits on that edge or line), center (the middle of the area), auto (clear it; the layout chooses the best start)."
           },
           "point": {
             "type": "object",

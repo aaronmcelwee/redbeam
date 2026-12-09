@@ -95,6 +95,13 @@ export function tabNamed<T extends LightFile>(tabs: readonly T[], want: string):
   return named.length === 1 ? named[0] : undefined
 }
 
+/** Every open tab whose file name (not path) is `want`'s, for telling two same-named PDFs apart (#159). */
+export function tabsWithName<T extends LightFile>(tabs: readonly T[], want: string): T[] {
+  const base = (p: string) => p.replace(/\\/g, '/').replace(/^.*\//, '').toLowerCase()
+  const w = base(want.trim())
+  return w === '' ? [] : tabs.filter((t) => base(t.file) === w)
+}
+
 /** The tabs with `file` handed to `owner` (an agent's id), or back to the person (null). */
 export function withOwner(tabs: readonly LightFile[], file: string, owner: string | null): LightFile[] {
   return tabs.map((t) => {
