@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.165 — 2026-12-10
+
+### Takeoff instructions for AI apps
+
+- **The takeoff instructions now cover ChatGPT as well as Claude.** The setup line says to turn on **Let AI apps use REDBEAM**, then **Add to Claude** or **Add to ChatGPT**.
+- **A takeoff no longer starts a submittal.** The instructions still say how to leave a won scope ready for shop drawings, but the submittals team now picks it up with their own tools; an AI app doing a takeoff never starts one itself.
+
 ## 0.3.164 — 2026-12-09
 
 ### Fixes for AI apps doing a takeoff
