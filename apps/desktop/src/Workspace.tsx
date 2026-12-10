@@ -7610,6 +7610,39 @@ export default function Workspace({
     } finally { agentCtxRef.current = before }
   }
 
+  /*
+   * What a close-up of any sheet needs beyond the overlay set: the notes and
+   * dimensions the window paints on its own 2D layer (#226, #231: a
+   * screenshot left them out, so an agent could not check where its notes
+   * landed), and the file's saved copies of REDBEAM's markups left out of the
+   * raster, as the window leaves them out on the sheet it shows (#230: a
+   * close-up drew the copy from the last save, not the note as it is now).
+   */
+  async function regionMarks(v: Viewer, targetPage: number): Promise<{
+    over: (g: CanvasRenderingContext2D, at: Viewport, pw: number, ph: number) => void
+    hidden: number[]
+  }> {
+    const pid = pageIdFor(docIdRef.current, targetPage)
+    const here = docMarkupsRef.current.filter((m) => m.pageId === pid)
+    const feetPerPoint = projectCalibrationsLatest.current.get(pid) ?? 0
+    let hidden: number[] = []
+    try {
+      const adopted = adoptedNmsRef.current.get(docIdRef.current) ?? new Set<string>()
+      const list = await v.requestAnnotations(targetPage)
+      hidden = list.filter((a) => isRedbeamNm(a.name) || adopted.has(a.name)).map((a) => a.index)
+    } catch { /* a sheet with no readable annotations has no copies to leave out */ }
+    return {
+      hidden,
+      over: (g, at, pw, ph) => {
+        for (const m of here) {
+          if (m.kind !== 'dimension' || (m as unknown as { content?: unknown }).content === undefined) continue
+          drawDimension(g, m as unknown as DimensionMarkup, at, pw, ph, { feetPerPoint })
+        }
+        for (const n of notesOf(here)) drawNote(g, n.rings, n.content, at, pw, ph)
+      },
+    }
+  }
+
   useBridgeHost(quickView?.file ?? '', {
     holdsEverything: () => (activeDocId === null ? Promise.resolve(true) : pdfHoldsEverything(activeDocId)),
     saveFile: projectBridge.writeExport === undefined ? undefined : (path, bytes, overwrite) => projectBridge.writeExport!(path, bytes, overwrite),
@@ -7748,8 +7781,11 @@ export default function Workspace({
         const elsewhere = view !== null || targetPage !== v.currentPageIndex
         const annots = typeof params['annotations'] === 'boolean' ? params['annotations'] : view !== null ? view.embedded : undefined
         const overlay = typeof params['overlay'] === 'boolean' ? params['overlay'] : view !== null ? view.redbeam : undefined
+        const marks = await regionMarks(v, targetPage)
         const out = await v.renderRegion(box, width, {
           page: targetPage,
+          hidden: marks.hidden,
+          over: marks.over,
           ...(elsewhere ? {
             overlaySet: toOverlay(docMarkupsRef.current.filter((m) => m.pageId === pageIdFor(docIdRef.current, targetPage) && !isCutId(m.id)), scopesRef.current, pendingIdsRef.current),
           } : {}),
@@ -10003,8 +10039,11 @@ export default function Workspace({
             picture: async () => {
               const v = viewerRef.current
               if (v === null || activeDocId === null) return null
+              const marks = await regionMarks(v, targetPage)
               const out = await v.renderRegion(box ?? view?.rect ?? { x0: 0, y0: 0, x1: 1, y1: 1 }, 1600, {
                 page: targetPage,
+                hidden: marks.hidden,
+                over: marks.over,
                 overlaySet: toOverlay(docMarkupsRef.current.filter((m) => m.pageId === pageIdFor(docIdRef.current, targetPage) && !isCutId(m.id)), scopesRef.current, pendingIdsRef.current),
               })
               return out.canvas.toDataURL('image/jpeg', 0.85)

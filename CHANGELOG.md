@@ -4,6 +4,14 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.166 — 2026-12-10
+
+### Fixes for AI apps doing a takeoff
+
+- **An AI app's close-up pictures now show the comments on the sheet.** When an AI app took a close-up of a sheet, or a picture of a sheet other than the one on screen, its text boxes, clouds and callouts were left out, so it could not check where they had landed. They are now drawn, along with dimensions.
+- **A close-up no longer shows an old copy of a comment.** After a comment was deleted and made again, a close-up could still show the copy from the last save instead of the comment as it is now. The saved copies are now left out of the picture, as they already were in the window.
+- **Clearer panel sizes for AI apps.** The panel settings an AI app reads now say that the panel length runs along the layout direction and the width across it, so panels on an elevation no longer come out turned 90 degrees.
+
 ## 0.3.165 — 2026-12-10
 
 ### Takeoff instructions for AI apps
