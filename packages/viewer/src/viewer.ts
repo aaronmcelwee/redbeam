@@ -635,6 +635,19 @@ export class Viewer {
        * which the viewer does not own (NOIC, 2026-11-26: close-ups skipped it).
        */
       under?: (ctx: CanvasRenderingContext2D, view: Viewport, pageWidth: number, pageHeight: number) => void
+      /**
+       * Drawn with the overlay, over the markups: the app's notes and
+       * dimensions, which live on its own 2D layer and not in the overlay set
+       * (#226, #231: a close-up showed none of them).
+       */
+      over?: (ctx: CanvasRenderingContext2D, view: Viewport, pageWidth: number, pageHeight: number) => void
+      /**
+       * More of the page's annotations to leave out of this picture, as
+       * indexes into its /Annots: the file's saved copies of markups the app
+       * draws live (#230: a close-up of another sheet showed the copy from
+       * the last save next to, or instead of, the note as it is now).
+       */
+      hidden?: readonly number[]
     } = {},
   ): Promise<{ canvas: HTMLCanvasElement; width: number; height: number; pointsPerPixel: number }> {
     /*
@@ -655,7 +668,8 @@ export class Viewer {
     const w = Math.max(16, Math.round(width))
     const h = Math.max(16, Math.round((w * regionH) / regionW))
     const annots = opts.annots ?? this.annotsOn
-    const hidden = this.hiddenByPage.get(page) ?? []
+    const hidden = [...new Set([...(this.hiddenByPage.get(page) ?? []), ...(opts.hidden ?? [])])]
+      .filter((n) => Number.isInteger(n) && n >= 0).sort((a, b) => a - b)
     const key = `region/${++this.regionSeq}`
     const bmp = await new Promise<ImageBitmap>((resolve, reject) => {
       this.regionWaiters.set(key, { resolve, reject })
@@ -680,6 +694,10 @@ export class Viewer {
       }
       const set = opts.overlaySet ?? (page === this.activeIndex ? this.overlaySet : null)
       if (set !== null) drawOverlay(ctx, set, view, size.width, size.height, this.opts.overlay)
+      if (opts.over !== undefined) {
+        ctx.save()
+        try { opts.over(ctx, view, size.width, size.height) } finally { ctx.restore() }
+      }
     }
     return { canvas, width: w, height: h, pointsPerPixel: 1 / zoom }
   }

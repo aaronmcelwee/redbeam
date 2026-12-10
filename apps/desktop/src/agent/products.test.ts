@@ -18,6 +18,11 @@ describe('describeProduct', () => {
       expect(missingRequiredMeasures(d.productType, d.example)).toEqual([])
     }
   })
+  it('says which panel size runs along the pattern direction (#243)', () => {
+    const d = describeProduct('panels')
+    expect(d.fields.find((f) => f.key === 'panelLength')?.help).toMatch(/ALONG the pattern direction/)
+    expect(d.fields.find((f) => f.key === 'panelWidth')?.help).toMatch(/ACROSS the pattern direction/)
+  })
   it('turns a blocker into keys', () => {
     expect(missingKeys('baffle', { spacing: '6', spacingUnit: 'in' }).map((k) => k.key)).toEqual(['stockLength', 'maxConnectorSpacing'])
   })

@@ -2081,6 +2081,30 @@ const STEPS = [
     const resized = await act('update_markup', { id: made.id, rings: wider, fontPt: 8 })
     if (resized.error !== undefined) problems.push(`agent-notes: update_markup rings on a text box failed: ${resized.error}`)
     await act('delete_markup', { id: made.id })
+    /*
+     * A close-up of another sheet draws the notes on it (#226, #231): a red
+     * box on page 1, pictured while page 0 shows, must come out red.
+     */
+    const boxNote = await act('create_note', { shape: 'rect', page: 1, rect: { x0: 0.6, y0: 0.6, x1: 0.8, y1: 0.8 }, color: '#ff0000', fill: '#ff0000' })
+    if (boxNote.error !== undefined) problems.push(`agent-notes: a rect note failed: ${boxNote.error}`)
+    else {
+      const shot = await page.evaluate(() => window.__sweepAgent(null, 'screenshot', { page: 1, region: { x0: 0.55, y0: 0.55, x1: 0.85, y1: 0.85 }, overlay: true, width: 300 }))
+      const red = typeof shot.dataUrl !== 'string' ? -1 : await page.evaluate(async (url) => {
+        const img = new Image()
+        img.src = url
+        await img.decode()
+        const c = document.createElement('canvas')
+        c.width = img.width; c.height = img.height
+        const g = c.getContext('2d')
+        g.drawImage(img, 0, 0)
+        const d = g.getImageData(0, 0, c.width, c.height).data
+        let n = 0
+        for (let i = 0; i < d.length; i += 4) if (d[i] > 170 && d[i + 1] < 120 && d[i + 2] < 120) n++
+        return n
+      }, shot.dataUrl)
+      if (red < 200) problems.push(`agent-notes: a close-up of page 1 left out the red note on it (${red} red pixels): ${JSON.stringify(shot).slice(0, 120)}`)
+      await act('delete_markup', { id: boxNote.id })
+    }
     await act('go_to_page', { page: 0 })
     await act('set_page_scale', { presetId: 'arch-1-8', pages: [0] })
     const sc = await act('create_scope', { label: 'EDGE-P', productType: 'panels' })

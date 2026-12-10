@@ -56,7 +56,7 @@ export function describeProduct(type: string): ProductDescription {
     key: f.valueKey,
     unitKey: f.unitKey,
     label: f.label,
-    help: measureHelp(f.valueKey),
+    help: AGENT_HELP[f.valueKey] ?? measureHelp(f.valueKey),
     required: required.has(f.valueKey),
     kind: 'measure' as const,
     allowed: UNITS,
@@ -91,6 +91,17 @@ export function describeProduct(type: string): ProductDescription {
     note: 'Values are text ("6", "7 1/2"). Each measure is two keys: the number under `key`, the unit under `unitKey`. '
       + 'Set them with update_scope {specifications}, which merges. Laid-out products also need a pattern direction (set_pattern_direction).',
   }
+}
+
+/*
+ * Which way a panel lies, said where an agent reads the keys (#243: on an
+ * elevation the horizontal size went in panelWidth and the panels came out
+ * turned 90 degrees). The layout runs a panel's LENGTH along the pattern
+ * direction and its WIDTH across it (domain panels.ts GridFrame).
+ */
+const AGENT_HELP: Record<string, string> = {
+  panelLength: 'face length, laid ALONG the pattern direction (set_pattern_direction): with a horizontal direction this is the horizontal size',
+  panelWidth: 'face width, laid ACROSS the pattern direction: with a horizontal direction this is the vertical size',
 }
 
 /** "Beam every Nth member, Slab between" (NOIC report, 2026-11-26). Read by runs.ts readMixedMembers. */
