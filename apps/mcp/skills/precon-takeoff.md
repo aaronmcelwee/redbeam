@@ -1,12 +1,12 @@
 ---
 name: "precon-takeoff"
 description: "Use after precon intake is approved: define each scope from the drawings for the user's sign-off, then do the RedBeam takeoff with layouts, quantities, detail and finish call-outs."
-master: "2026-12-09 sha256:902e5d867c5f"
+master: "2026-12-10 sha256:a5ba0e028de2"
 ---
 
 # Precon takeoff
 
-**Needs:** REDBEAM (Settings › Claude and ChatGPT › **Let AI apps use REDBEAM** on, then **Add to Claude**) and the project folder connected with **Add folder**. If something is missing, say which and run `maxxit:maxxit-setup` in check mode for this skill ("check precon-takeoff") rather than working around it.
+**Needs:** REDBEAM (Settings › Claude and ChatGPT › **Let AI apps use REDBEAM** on, then **Add to Claude** or **Add to ChatGPT**) and the project folder connected with **Add folder**. If something is missing, say which and run `maxxit:maxxit-setup` in check mode for this skill ("check precon-takeoff") rather than working around it.
 
 Step 2 of the Maxxit estimating codex. It starts from a scope brief that the user approved in `precon-intake`. It has two gates:
 
@@ -155,7 +155,7 @@ The takeoff can go to the user for estimator-assisted review before these pass, 
 
 ## Ready for the submittal
 
-A won scope's shop drawings start from this takeoff (`maxxit-submittals:submittal-intake`, tool `create_submittal`). Leave it so they can start without asking precon again:
+A won scope's shop drawings start from this takeoff. The submittals team reads it later with their own skills, in their own plugin; never start a submittal from precon. Leave the takeoff so they can start without asking precon again:
 
 - **Label** each REDBEAM scope with the scope code first (the architect's tag, e.g. `CL03`). Where one tag needs two scopes, keep the code as the prefix (`CL03-A`, `CL03-B`) and say which one the submittal uses.
 - **Save into the drawing PDF** with `redbeam_save`, so the takeoff travels inside it. A printed or flattened PDF ("Takeoffs.pdf") carries no takeoff and cannot be read back.

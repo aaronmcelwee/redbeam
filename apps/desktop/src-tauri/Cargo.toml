@@ -1,6 +1,6 @@
 [package]
 name = "redbeam"
-version = "0.3.164"
+version = "0.3.165"
 description = "REDBEAM — construction quantity takeoff"
 authors = ["REDBEAM"]
 edition = "2021"
