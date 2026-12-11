@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.167 — 2026-12-11
+
+### Takeoff instructions for AI apps
+
+- **The takeoff instructions now say how to connect the project folder in ChatGPT and Codex too.** In Claude it is still **Add folder**; in ChatGPT or Codex it is the chat's working folder.
+- **Problem reports go to REDBEAM's maintainer without naming a person.** The instructions no longer name anyone, so they read the same for every user on every PC.
+
 ## 0.3.166 — 2026-12-10
 
 ### Fixes for AI apps doing a takeoff

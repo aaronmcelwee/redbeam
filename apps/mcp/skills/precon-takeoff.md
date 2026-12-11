@@ -1,12 +1,12 @@
 ---
 name: "precon-takeoff"
 description: "Use after precon intake is approved: define each scope from the drawings for the user's sign-off, then do the RedBeam takeoff with layouts, quantities, detail and finish call-outs."
-master: "2026-12-10 sha256:a5ba0e028de2"
+master: "2026-12-11 sha256:7190f29dd91d"
 ---
 
 # Precon takeoff
 
-**Needs:** REDBEAM (Settings › Claude and ChatGPT › **Let AI apps use REDBEAM** on, then **Add to Claude** or **Add to ChatGPT**) and the project folder connected with **Add folder**. If something is missing, say which and run `maxxit:maxxit-setup` in check mode for this skill ("check precon-takeoff") rather than working around it.
+**Needs:** REDBEAM (Settings › Claude and ChatGPT › **Let AI apps use REDBEAM** on, then **Add to Claude** or **Add to ChatGPT**) and the project folder connected to this chat (Claude: **Add folder**; ChatGPT or Codex: the chat's working folder). If something is missing, say which and run `maxxit:maxxit-setup` in check mode for this skill ("check precon-takeoff") rather than working around it.
 
 Step 2 of the Maxxit estimating codex. It starts from a scope brief that the user approved in `precon-intake`. It has two gates:
 
@@ -41,7 +41,7 @@ Step 2 of the Maxxit estimating codex. It starts from a scope brief that the use
   - You may move a scope from full to half on your own when it lowers stock. Revert to full where half makes no difference.
   - Quarter needs the user's decision. Explain the stock it saves and why, then wait.
 - **Never invent product data.** If a required input such as maximum hanger spacing is not in the documents or Maxxit data, use a clearly labelled assumption and list it for the user.
-- **If RedBeam can't do something, stop and report it** to the user and through `redbeam_report_problem`. REDBEAM is built in-house (maintainer: Aaron McElwee), so gaps get fixed.
+- **If RedBeam can't do something, stop and report it** to the user and through `redbeam_report_problem`. REDBEAM is built in-house, so gaps get fixed: the report goes straight to its maintainer.
 - **When a check is questioned, re-derive it.** If anyone questions a spacing, count, scale or other check, go back to the documents and work it out again from the source before you restate it. Don't repeat the earlier conclusion, and don't call anything "confirmed" until it meets the source rules above.
 - **Keep the brief in step.** If the run keeps a brief page or document, update it in the same turn as every takeoff change (counts, stock, quantities, images), so it never shows superseded numbers.
 - **Read every RCP keynote and general note before you measure anything.** Each RCP sheet has a keynote list and general notes, and they change the ceiling: what a hatch covers, where a ceiling stops, heights, trim, items by others, and Maxxit products the legend never names. Read all of them, on every RCP sheet, in full. Any note that touches a Maxxit scope (names the product, the ceiling tag, its edges, soffits or bulkheads, or the area it is placed in) gets tied to the areas and edges it governs before measuring: find every place its keynote number is placed on the plan and mark it in the working copy. A note that touches no Maxxit scope is listed as read with "no Maxxit impact". Skipping the notes is never acceptable. Booz Allen I1.210: keynote 44 sits on the curtain-wall edge of a CL07 mesh field and reads "CL07 TO TURN DOWN TO ALIGN WITH CURTAIN WALL HORIZONTAL MULLION ... VERTICAL PANELS TO ALIGN WITH CEILING" (keynote 45 the same, pointing to the enlarged RCP and elevation). That is a separate vertical-panel line item (LF x height, its own detail); the blind takeoff never read it and neither the takeoff nor the estimate carried it. The precon lead called it critical.
@@ -177,7 +177,7 @@ A won scope's shop drawings start from this takeoff. The submittals team reads i
 - **Where the layout differs from the drawing, and why.**
 - **Drawn vs counted table** per area (members / boxes / panels), so the user can see each scope was checked against the plan.
 - **Superseded scopes:** archive (do not delete) any scope replaced during the run, and name it in the hand-back.
-- **RedBeam gaps and bugs** hit during the run. For a hard set, offer to package the relevant sheets, a README of what went wrong and why, overlay images and any scripts for the REDBEAM developer chat.
+- **RedBeam gaps and bugs** hit during the run. For a hard set, offer to package the relevant sheets, a README of what went wrong and why, overlay images and any scripts for REDBEAM's maintainer.
 - **Feedback to send, for approval.** Keep a running note through the session of (1) REDBEAM problems you hit: an error, a call that did nothing, a wrong quantity, something drawn wrong or slow; and (2) improvements to this skill: a step it got wrong or left out, or anything the person corrected you on that the skill should have told you. Before finishing, show the person both lists, one line each with what you would send, and ask which to submit. Submit only the ones they approve: each problem with `redbeam_report_problem` (becomes a "bug report" issue), each skill idea with `redbeam_suggest_skill_improvement` (`skill`, `summary` = what the agent should do differently, `suggestion` = the wording, `why` = what happened; becomes a "skill suggestion" issue that is reviewed before the skill changes). Keep client names and prices out of both. Keep following the skill as written until a change is approved. If there is nothing to report, say so in one line.
 - **Sign-off checks (Part C):** the second-pass log by sheet, the vertical height table, projected vs installed LF by platform or zone, the sheet-and-scope reconciliation when comparing with another takeoff, and the assumptions the user is accepting.
 - **File:** the path of the single saved working copy in the client folder's `Takeoff` folder.
