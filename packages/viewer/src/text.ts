@@ -270,14 +270,24 @@ export interface TextAnnotation {
   rect: NormBox
   contents: string
   name: string
+  /** /T: the author. AutoCAD's "AutoCAD SHX Text" marks CAD text kept as annotations. */
+  author?: string
 }
+
+/**
+ * AutoCAD's PDF export can keep SHX font text (tags, scale notes, sheet
+ * numbers) as comments, one Square annotation per string, authored
+ * "AutoCAD SHX Text", with the words in /Contents (issue #207).
+ */
+const SHX_TEXT_AUTHOR = /^AutoCAD SHX Text$/i
 
 /** REDBEAM's own exported markups carry an /NM of "RB" and 14 capitals. */
 const REDBEAM_NM = /^RB[A-Z]{14}$/
 
 /**
  * Add the text typed into FreeText annotations (callouts, text boxes,
- * Bluebeam's typewriter text) to a page's text layer. A CAD export or a
+ * Bluebeam's typewriter text), and AutoCAD SHX text kept as annotations of
+ * any kind, to a page's text layer. A CAD export or a
  * marked-up set often carries its title-block scale, sheet number or tags
  * only as annotations, which PDFium's text page never sees, so search,
  * read_scale and sheet names missed them (issues #191, #192).
@@ -291,7 +301,8 @@ export function withAnnotationText(pt: PageText, annots: readonly TextAnnotation
   const runs = [...pt.runs]
   let added = false
   for (const a of annots) {
-    if (a.subtypeName !== 'FreeText' || REDBEAM_NM.test(a.name)) continue
+    const shx = SHX_TEXT_AUTHOR.test((a.author ?? '').trim())
+    if ((a.subtypeName !== 'FreeText' && !shx) || REDBEAM_NM.test(a.name)) continue
     const lines = a.contents.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter((l) => l !== '')
     if (lines.length === 0) continue
     const { x0, y0, x1, y1 } = a.rect

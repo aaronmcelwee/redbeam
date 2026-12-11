@@ -7978,11 +7978,24 @@ export default function Workspace({
               ...(g.label !== null ? { group: g.label } : {}),
             }
           })).sort((a, b) => a.page - b.page)
+          /*
+           * A sheet number names one sheet. Bookmarks that give many pages
+           * the same name ("PLANS" on 9, "A000" on 13) are section names,
+           * not sheet names; say so, so an agent reads the title block
+           * instead of trusting them (issue #206).
+           */
+          const timesNamed = new Map<string, number>()
+          for (const x of sheets) if (x.sheet !== null && x.source !== 'renamed') timesNamed.set(x.sheet, (timesNamed.get(x.sheet) ?? 0) + 1)
+          const repeatedNames = [...timesNamed].filter(([, n]) => n > 1).map(([sheet, n]) => ({ sheet, pages: n }))
           return {
             documentId: activeDocId,
             document: doc === undefined ? null : (doc.displayName || doc.relativePath),
             pageCount,
             named: sheets.filter((x) => x.sheet !== null).length,
+            ...(repeatedNames.length > 0 ? {
+              repeatedNames,
+              repeatedNote: `${repeatedNames.reduce((t, r) => t + r.pages, 0)} pages share a name with another page, so those names are likely section bookmarks, not sheet numbers. Read the sheet numbers off the title block: ${titleRegions === null && foundTitleBlock !== null ? 'check foundTitleBlock below on a few sheets, then ' : ''}redbeam_set_title_blocks with the number and title boxes names every sheet from it`,
+            } : {}),
             ...(titleRegions !== null ? { titleBlocks: { numberBox: titleRegions.number, titleBox: titleRegions.title } } : {}),
             /*
              * Where REDBEAM found the title block on its own, from where the

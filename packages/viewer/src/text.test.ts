@@ -266,6 +266,15 @@ describe('withAnnotationText', () => {
     expect(out).toBe(page)
   })
 
+  it('adds AutoCAD SHX text kept as annotations of any subtype (#207)', () => {
+    const out = withAnnotationText(page, [
+      { subtypeName: 'Square', rect, contents: 'MT-02', name: '', author: 'AutoCAD SHX Text' },
+      { subtypeName: 'Square', rect, contents: 'SCALE:1:75', name: '', author: 'AutoCAD SHX Text' },
+      { subtypeName: 'Square', rect, contents: '12 sf', name: '', author: 'Estimator' },
+    ])
+    expect(out.text).toBe('A-101\nMT-02\nSCALE:1:75')
+  })
+
   it('makes a page with only annotation text searchable rather than scanned', () => {
     const blank = { ...page, text: '', runs: [], charCount: 0, scanned: true }
     expect(withAnnotationText(blank, [{ subtypeName: 'FreeText', rect, contents: 'SC-1', name: 'x' }]).scanned).toBe(false)
