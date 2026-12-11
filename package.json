@@ -1,7 +1,7 @@
 {
   "name": "redbeam",
   "private": true,
-  "version": "0.3.167",
+  "version": "0.3.168",
   "type": "module",
   "workspaces": [
     "packages/*",

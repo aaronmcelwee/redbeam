@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.168 — 2026-12-11
+
+### Fixes for AI apps doing a takeoff
+
+- **Search and scale reading now see CAD text kept as comments.** Drawings exported from AutoCAD can keep their text (material tags like "MT-02", "SCALE: 1:75") as comments authored "AutoCAD SHX Text" instead of real text. Searching a sheet and reading its scale missed all of it. That text is now read with the rest of the sheet, and sheets read before are read again.
+- **Repeated bookmark names are flagged.** When a PDF's bookmarks give many pages the same name ("PLANS" on 9 pages, "A000" on 13), the sheet list an AI app reads now says so and points it at the title block for the real sheet numbers.
+
 ## 0.3.167 — 2026-12-11
 
 ### Takeoff instructions for AI apps

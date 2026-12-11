@@ -205,12 +205,12 @@ export interface PageTextRecord {
 }
 
 /**
- * `page_text.source` for text read with FreeText annotation text included
- * (0.3.138). Rows written before say 'native' or 'ocr-needed': they miss
- * text typed into annotations, so they are read again, and search does not
- * rule a sheet out on them.
+ * `page_text.source` for text read with annotation text included: FreeText
+ * since 0.3.138 ('native+annots'), AutoCAD SHX text annotations since
+ * 0.3.168 ('+shx', issue #207). Rows written before miss some of that text,
+ * so they are read again, and search does not rule a sheet out on them.
  */
-export const TEXT_SOURCE = { text: 'native+annots', none: 'ocr-needed+annots' } as const
+export const TEXT_SOURCE = { text: 'native+annots+shx', none: 'ocr-needed+annots+shx' } as const
 export const textSourceFor = (scanned: boolean): string => (scanned ? TEXT_SOURCE.none : TEXT_SOURCE.text)
 export const isCurrentTextSource = (source: string | null | undefined): boolean =>
   source === TEXT_SOURCE.text || source === TEXT_SOURCE.none
