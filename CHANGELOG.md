@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.169 — 2026-12-12
+
+### Fixes for AI apps doing a takeoff
+
+- **Baffles drawn as two faces are counted once, even with lights and sprinkler lines between them.** Reading a baffle field drawn as pairs of lines (each baffle's two faces) with light fixtures and sprinkler lines in the bays used to give about three times too many baffles at a fraction of the real spacing (184 at 3 5/8" instead of 56 at 13 1/2"). REDBEAM now finds the spacing the baffles repeat at, keeps the lines that repeat with it, and leaves the other lines out, saying how many it left out.
+
 ## 0.3.168 — 2026-12-11
 
 ### Fixes for AI apps doing a takeoff
