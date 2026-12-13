@@ -3133,6 +3133,9 @@ export default function Workspace({
         perAreaOrigin: scopeLayout(s.specifications, prefs).perAreaOrigin,
         // A drawn edge within 1" of a panel line is on it (NOIC CL115).
         edgeSnapFeet: 1 / 12,
+        // No baffle or plank end piece under 2' (#209: 8' + 8' + 8' + 4" can't be
+        // hung); the scope's minPieceLength overrides it, "0" turns it off.
+        minPieceFeet: 2,
         defaultPatternCorner: defaultCornerOf(scopeLayout(s.specifications, prefs)),
         pageSize,
         calibrations,
