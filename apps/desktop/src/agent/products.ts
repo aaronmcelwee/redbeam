@@ -85,6 +85,7 @@ export function describeProduct(type: string): ProductDescription {
         ...(product === 'baffle' || product === 'baffle_cassette' ? MIXED_OPTIONS : []),
         ...(product === 'baffle_cassette' ? CASSETTE_OPTIONS : []),
         ...(SPACED.has(product) ? SPACING_OPTIONS : []),
+        ...(SPACED.has(product) ? RUN_OPTIONS : []),
         ...LAYOUT_OPTIONS,
       ],
     } : {}),
@@ -129,6 +130,11 @@ const LAYOUT_OPTIONS = [
   { key: LAYOUT_KEYS.showSeams, help: 'layout preview marks seams', default: 'true' },
 ]
 
+/** A run's end pieces (#209: 8' + 8' + 8' + 4" left a 4" piece that can't be hung). Read by domain runs.ts. */
+const RUN_OPTIONS = [
+  { key: 'minPieceLength', help: 'shortest end piece a run may be left with, with minPieceLengthUnit; a shorter one moves the joint next to it back. "0" turns it off', default: '2 ft' },
+]
+
 /** Where a run product's spacing came from (#179; precon-takeoff skill Part C: section first). */
 export const SPACING_SOURCES = ['section', 'detail', 'schedule', 'rcp'] as const
 const SPACING_OPTIONS = [
@@ -171,6 +177,7 @@ const OTHER_KNOWN = [
   'layoutPreviewActive', 'showConnectors', 'showEndCaps', 'showJoiners', 'showOverflowPreview', 'dimPageContent',
   'patternRecipe', 'mixedEvery', 'mixedStart', 'mixedLabel', 'memberLabel', 'spacingSource', 'spacingSourceRef',
   ...Object.values(LAYOUT_KEYS),
+  'minPieceLength', 'minPieceLengthUnit',
 ]
 
 /** Keys one product reads beyond its measures (a cassette's length, gap, removable share and trim). */

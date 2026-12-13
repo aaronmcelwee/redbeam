@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.170 — 2026-12-13
+
+### Fixes to quantities
+
+- **Baffle and plank runs no longer end in a piece too short to hang.** A 24'-4" run on 8' stock used to lay 8' + 8' + 8' + 4", and the 4" piece can't be hung. Now no end piece is shorter than 2': the joint next to it moves back, so that run lays 8' + 8' + 6'-4" + 2', and every other joint stays where it was. A scope can set its own shortest end piece (minPieceLength), or 0 to turn this off.
+- **"Quarters", "1/4" and "¼" now mean quarter yield.** Writing the yield as "quarters" used to fall back to whole lengths, so an 8'-4" tail on 16' stock took a whole stick instead of a 3/4 piece. The same goes for halves and thirds.
+
 ## 0.3.169 — 2026-12-12
 
 ### Fixes for AI apps doing a takeoff
