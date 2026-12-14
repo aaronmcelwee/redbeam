@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.171 — 2026-12-14
+
+### Fixes for AI apps doing a takeoff
+
+- **Finding a panel grid under a hatch reads the grid, not the hatch.** A ceiling drawn as a 24" x 48" panel grid with a 45-degree hatch over it used to come back as a 3" grid at 45 degrees, because the hatch has far more line in it than the grid. When the strongest lines run one way only and nothing crosses them, REDBEAM now tries the next strongest directions and reads the grid whose lines cross. Asking for an angle still reads the lines at that angle.
+
 ## 0.3.170 — 2026-12-13
 
 ### Fixes to quantities
