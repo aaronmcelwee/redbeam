@@ -52,6 +52,26 @@ describe('detectGrid', () => {
     expect(g.crossings).toHaveLength(49)
   })
 
+  it('reads the panel grid under a denser one-way hatch, not the hatch (#251)', () => {
+    // A 24 x 48 panel grid over 100..388, and a 45-degree hatch 3 points apart filling the same square.
+    const segs: Array<[number, number, number, number]> = []
+    for (let x = 100; x <= 388; x += 24) segs.push([x, 100, x, 388])
+    for (let y = 100; y <= 388; y += 48) segs.push([100, y, 388, y])
+    const step = 3 * Math.SQRT2
+    for (let c = -288 + step / 2; c < 288; c += step) {
+      // x - y = c, inside the square.
+      const x0 = Math.max(100, 100 + c), x1 = Math.min(388, 388 + c)
+      if (x1 - x0 > 1) segs.push([x0, x0 - c, x1, x1 - c])
+    }
+    const g = detectGrid(flat(segs), PAGE, { rings: ring(100, 100, 388, 388) })!
+    expect(g).not.toBeNull()
+    expect(g.angle).toBeCloseTo(0, 3)
+    expect([g.moduleA, g.moduleB].sort((a, b) => a! - b!)).toEqual([expect.closeTo(24, 2), expect.closeTo(48, 2)])
+    expect(g.crossings).toHaveLength(13 * 7)
+    // Asked for, the hatch is still read.
+    expect(detectGrid(flat(segs), PAGE, { rings: ring(100, 100, 388, 388), angle: 45 })!.moduleA).toBeCloseTo(3, 1)
+  })
+
   it('finds a rotated grid', () => {
     const a = 30 * Math.PI / 180
     const rot = ([x1, y1, x2, y2]: [number, number, number, number]): [number, number, number, number] => {

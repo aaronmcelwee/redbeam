@@ -116,6 +116,17 @@ export function commonSpacing(gaps: readonly number[]): number | null {
 
 /** The strongest line angle mod 90, weighted by length, in degrees y down. */
 export function dominantAngle(segs: ReadonlyArray<[GridPoint, GridPoint]>): number | null {
+  return angleCandidates(segs)[0] ?? null
+}
+
+/**
+ * Line angles mod 90 worth trying as a grid, strongest (by length) first.
+ * The first is the dominant angle. The others are the next peaks, each
+ * holding at least `minShare` of the strongest one's length: a hatch drawn
+ * over a panel grid has far more line than the grid (#251), so the grid is
+ * often only the second peak.
+ */
+export function angleCandidates(segs: ReadonlyArray<[GridPoint, GridPoint]>, minShare = 0.05, most = 4): number[] {
   const bins = new Float64Array(180) // 0.5 degree bins over 0..90
   for (const [a, b] of segs) {
     const len = Math.hypot(b.x - a.x, b.y - a.y)
@@ -124,26 +135,44 @@ export function dominantAngle(segs: ReadonlyArray<[GridPoint, GridPoint]>): numb
     ang = ((ang % 90) + 90) % 90
     bins[Math.min(179, Math.floor(ang * 2))]! += len
   }
+  // Neighbours count too, wrapping round 0/90, so a peak split over two bins still wins.
+  const smooth = (i: number) => bins[i]! + 0.5 * (bins[(i + 179) % 180]! + bins[(i + 1) % 180]!)
   let peak = -1, w = 0
   for (let i = 0; i < 180; i++) {
-    // Neighbours count too, wrapping round 0/90, so a peak split over two bins still wins.
-    const s = bins[i]! + 0.5 * (bins[(i + 179) % 180]! + bins[(i + 1) % 180]!)
+    const s = smooth(i)
     if (s > w) { w = s; peak = i }
   }
-  if (peak < 0) return null
-  // Length-weighted mean of the lines near the peak, unwrapped around it.
-  const centre = peak / 2 + 0.25
-  let sw = 0, sa = 0
-  for (const [a, b] of segs) {
-    const len = Math.hypot(b.x - a.x, b.y - a.y)
-    if (len === 0) continue
-    let ang = (((Math.atan2(b.y - a.y, b.x - a.x) / DEG) % 90) + 90) % 90
-    let d = ang - centre
-    if (d > 45) { ang -= 90; d -= 90 } else if (d < -45) { ang += 90; d += 90 }
-    if (Math.abs(d) <= 1) { sw += len; sa += ang * len }
+  if (peak < 0) return []
+  const peaks = [peak]
+  const others: Array<{ i: number; s: number }> = []
+  for (let i = 0; i < 180; i++) {
+    if (i === peak) continue
+    const s = smooth(i)
+    if (s < minShare * w || s < smooth((i + 179) % 180) || s <= smooth((i + 1) % 180)) continue
+    others.push({ i, s })
   }
-  const out = sw > 0 ? sa / sw : centre
-  return ((out % 90) + 90) % 90
+  others.sort((p, q) => q.s - p.s)
+  // Bins within 2 degrees (wrapping) of one already taken are the same lines.
+  const near = (i: number, j: number) => { const d = Math.abs(i - j) % 180; return Math.min(d, 180 - d) <= 4 }
+  for (const o of others) {
+    if (peaks.length >= most) break
+    if (!peaks.some((p) => near(p, o.i))) peaks.push(o.i)
+  }
+  return peaks.map((pk) => {
+    // Length-weighted mean of the lines near the peak, unwrapped around it.
+    const centre = pk / 2 + 0.25
+    let sw = 0, sa = 0
+    for (const [a, b] of segs) {
+      const len = Math.hypot(b.x - a.x, b.y - a.y)
+      if (len === 0) continue
+      let ang = (((Math.atan2(b.y - a.y, b.x - a.x) / DEG) % 90) + 90) % 90
+      let d = ang - centre
+      if (d > 45) { ang -= 90; d -= 90 } else if (d < -45) { ang += 90; d += 90 }
+      if (Math.abs(d) <= 1) { sw += len; sa += ang * len }
+    }
+    const out = sw > 0 ? sa / sw : centre
+    return ((out % 90) + 90) % 90
+  })
 }
 
 /**
@@ -204,8 +233,6 @@ export function detectGrid(
   }
   if (segs.length < 4) return null
 
-  const angle = opts.angle !== undefined ? (((opts.angle % 90) + 90) % 90) : dominantAngle(segs)
-  if (angle === null) return null
   const tol = opts.angleTolerance ?? 1.5
   const minCoverage = opts.minCoverage ?? 0.25
 
@@ -251,71 +278,92 @@ export function detectGrid(
     return { lines: kept.map((c) => c.off), spans: kept.map((c) => c.iv), u, n }
   }
 
-  let A = family(angle)
-  let B = family(angle + 90)
-  if (A.lines.length < 2 && B.lines.length < 2) return null
-
   /*
-   * Double lines: gaps much smaller than the module come in pairs. Read each
-   * pair as one line at its centre, and say how wide the band was.
+   * Asked for an angle, read the grid at it. Otherwise try the strongest
+   * angles in turn and keep the first that makes a grid of crossing lines:
+   * a one-way hatch over a panel grid is the strongest angle and has no
+   * second family to cross it (#251). Nothing crosses at any of them: the
+   * strongest angle's lines, as before.
    */
-  let doubleLines = false
-  const bands: number[] = []
-  const undouble = (f: typeof A): typeof A => {
-    const gaps = f.lines.slice(1).map((x, i) => x - f.lines[i]!)
-    const big = gaps.filter((g) => g > 0)
-    if (big.length < 2) return f
-    const sortedGaps = [...big].sort((a, b) => a - b)
-    const largest = sortedGaps[sortedGaps.length - 1]!
-    const small = (g: number) => g < 0.3 * commonSpacing(big.filter((x) => x >= 0.3 * largest))!
-    if (!gaps.some(small)) return f
-    const lines: number[] = [], spans: Array<Array<[number, number]>> = []
-    const mine: number[] = []
-    for (let i = 0; i < f.lines.length; i++) {
-      if (i + 1 < f.lines.length && small(gaps[i]!)) {
-        lines.push((f.lines[i]! + f.lines[i + 1]!) / 2)
-        spans.push([...f.spans[i]!, ...f.spans[i + 1]!])
-        mine.push(gaps[i]!)
-        i++
-      } else { lines.push(f.lines[i]!); spans.push(f.spans[i]!) }
+  if (opts.angle !== undefined) return readAt(((opts.angle % 90) + 90) % 90)
+  const angles = angleCandidates(segs)
+  if (angles.length === 0) return null
+  const first = readAt(angles[0]!)
+  if (first === null || first.crossings.length === 0) {
+    for (const angle of angles.slice(1)) {
+      const g = readAt(angle)
+      if (g !== null && g.crossings.length > 0) return g
     }
+  }
+  return first
+
+  function readAt(angle: number): DetectedGrid | null {
+    let A = family(angle)
+    let B = family(angle + 90)
+    if (A.lines.length < 2 && B.lines.length < 2) return null
+
     /*
-     * A wall or a bulkhead at the edge is drawn double too. Only when most
-     * of the grid is double is the grid called double (NOIC IC3.004A: single
-     * 2'-0" grids with walls round them read as double before this).
+     * Double lines: gaps much smaller than the module come in pairs. Read each
+     * pair as one line at its centre, and say how wide the band was.
      */
-    if (mine.length * 2 >= lines.length) { doubleLines = true; bands.push(...mine) }
-    return { ...f, lines, spans }
-  }
-  A = undouble(A)
-  B = undouble(B)
-
-  const gapsOf = (xs: number[]) => xs.slice(1).map((x, i) => x - xs[i]!)
-  const crossings: GridPoint[] = []
-  const SPAN_TOL = 2
-  for (let i = 0; i < A.lines.length; i++) {
-    for (let j = 0; j < B.lines.length; j++) {
-      const a = A.lines[i]!, b = B.lines[j]!
-      // n_A and n_B are orthonormal; a point at offset a along n_A and b along n_B.
-      const p = { x: a * A.n.x + b * B.n.x, y: a * A.n.y + b * B.n.y }
-      // Both lines must actually reach the crossing.
-      if (!covers(A.spans[i]!, p.x * A.u.x + p.y * A.u.y, SPAN_TOL)) continue
-      if (!covers(B.spans[j]!, p.x * B.u.x + p.y * B.u.y, SPAN_TOL)) continue
-      if (!inArea(p, area, EDGE)) continue
-      crossings.push({ x: p.x / W, y: p.y / H })
+    let doubleLines = false
+    const bands: number[] = []
+    const undouble = (f: typeof A): typeof A => {
+      const gaps = f.lines.slice(1).map((x, i) => x - f.lines[i]!)
+      const big = gaps.filter((g) => g > 0)
+      if (big.length < 2) return f
+      const sortedGaps = [...big].sort((a, b) => a - b)
+      const largest = sortedGaps[sortedGaps.length - 1]!
+      const small = (g: number) => g < 0.3 * commonSpacing(big.filter((x) => x >= 0.3 * largest))!
+      if (!gaps.some(small)) return f
+      const lines: number[] = [], spans: Array<Array<[number, number]>> = []
+      const mine: number[] = []
+      for (let i = 0; i < f.lines.length; i++) {
+        if (i + 1 < f.lines.length && small(gaps[i]!)) {
+          lines.push((f.lines[i]! + f.lines[i + 1]!) / 2)
+          spans.push([...f.spans[i]!, ...f.spans[i + 1]!])
+          mine.push(gaps[i]!)
+          i++
+        } else { lines.push(f.lines[i]!); spans.push(f.spans[i]!) }
+      }
+      /*
+       * A wall or a bulkhead at the edge is drawn double too. Only when most
+       * of the grid is double is the grid called double (NOIC IC3.004A: single
+       * 2'-0" grids with walls round them read as double before this).
+       */
+      if (mine.length * 2 >= lines.length) { doubleLines = true; bands.push(...mine) }
+      return { ...f, lines, spans }
     }
-  }
+    A = undouble(A)
+    B = undouble(B)
 
-  const r = (n: number) => Math.round(n * 1000) / 1000
-  return {
-    angle: r(angle),
-    linesA: A.lines.map(r),
-    linesB: B.lines.map(r),
-    moduleA: commonSpacing(gapsOf(A.lines)),
-    moduleB: commonSpacing(gapsOf(B.lines)),
-    doubleLines,
-    bandWidth: bands.length > 0 ? r(bands.reduce((s, x) => s + x, 0) / bands.length) : null,
-    crossings,
+    const gapsOf = (xs: number[]) => xs.slice(1).map((x, i) => x - xs[i]!)
+    const crossings: GridPoint[] = []
+    const SPAN_TOL = 2
+    for (let i = 0; i < A.lines.length; i++) {
+      for (let j = 0; j < B.lines.length; j++) {
+        const a = A.lines[i]!, b = B.lines[j]!
+        // n_A and n_B are orthonormal; a point at offset a along n_A and b along n_B.
+        const p = { x: a * A.n.x + b * B.n.x, y: a * A.n.y + b * B.n.y }
+        // Both lines must actually reach the crossing.
+        if (!covers(A.spans[i]!, p.x * A.u.x + p.y * A.u.y, SPAN_TOL)) continue
+        if (!covers(B.spans[j]!, p.x * B.u.x + p.y * B.u.y, SPAN_TOL)) continue
+        if (!inArea(p, area, EDGE)) continue
+        crossings.push({ x: p.x / W, y: p.y / H })
+      }
+    }
+
+    const r = (n: number) => Math.round(n * 1000) / 1000
+    return {
+      angle: r(angle),
+      linesA: A.lines.map(r),
+      linesB: B.lines.map(r),
+      moduleA: commonSpacing(gapsOf(A.lines)),
+      moduleB: commonSpacing(gapsOf(B.lines)),
+      doubleLines,
+      bandWidth: bands.length > 0 ? r(bands.reduce((s, x) => s + x, 0) / bands.length) : null,
+      crossings,
+    }
   }
 }
 
