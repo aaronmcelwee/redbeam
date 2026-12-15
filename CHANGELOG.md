@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.173 — 2026-12-15
+
+### The takeoff skill AI apps get
+
+- **How far a section or detail reaches, and the trim each edge needs.** The precon-takeoff skill now tells AI apps how far a section or detail applies along a ceiling edge (tagged, TYP, SIM, keynotes, detail titles, and when two edges count as the same condition), and which trim an edge needs from the height of the ceiling beyond it: wall angle where the surface beyond is lower, a finished edge trim where it is higher, open to structure or open air, and a flush trim where it is level. Synced from the team skills repo (fingerprint 8d6a2a0fca54).
+
 ## 0.3.172 — 2026-12-15
 
 ### The takeoff skill AI apps get
