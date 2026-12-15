@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.172 — 2026-12-15
+
+### The takeoff skill AI apps get
+
+- **Project files come only from the synced SharePoint folder.** The precon-takeoff skill now tells AI apps to find, read and save drawings, takeoffs and other project files only in the SharePoint library that OneDrive syncs to the PC, never through a SharePoint or Microsoft 365 connector or a browser. If the library isn't synced, the agent stops and tells you how to sync it. The skill also points to the precon pipeline by its new name, Process a Pre-Con Request. Synced from the team skills repo (fingerprint be377bfde26b).
+
 ## 0.3.171 — 2026-12-14
 
 ### Fixes for AI apps doing a takeoff

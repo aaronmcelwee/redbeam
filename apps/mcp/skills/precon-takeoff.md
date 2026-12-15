@@ -1,7 +1,7 @@
 ---
 name: "precon-takeoff"
 description: "Use after precon intake is approved: define each scope from the drawings for the user's sign-off, then do the RedBeam takeoff with layouts, quantities, detail and finish call-outs."
-master: "2026-12-11 sha256:7190f29dd91d"
+master: "2026-12-15 sha256:be377bfde26b"
 ---
 
 # Precon takeoff
@@ -15,10 +15,11 @@ Step 2 of the Maxxit estimating codex. It starts from a scope brief that the use
 
 **Done means:** a saved RedBeam takeoff in a working copy, the bill of materials and piece lists for each scope, call-outs for details and finish schedules, a record of every assumption, the sign-off checks in Part C, and a list of RedBeam gaps.
 
-**Show, don't tell.** The approval at the end of this skill is made from images inline in the chat reply, not file paths: follow the gate visual rules in `maxxit-precon-pipeline` ("Hand-back at each gate"), even when this skill runs on its own.
+**Show, don't tell.** The approval at the end of this skill is made from images inline in the chat reply, not file paths: follow the gate visual rules in `process-precon-request` ("Hand-back at each gate"), even when this skill runs on its own.
 
 ## Hard rules
 
+- **Hard stop: project files only from the synced SharePoint folder.** Find, read and save project files (drawings, specs, addenda, takeoffs, estimates, proposals, logs) only in the user's SharePoint library as OneDrive syncs it to their PC's file system, usually `%USERPROFILE%\Maxxit Group\MAXXiT Systems Team Site - <Library>\<Project>`, reached through a folder connected to this chat (Claude: **Add folder**; ChatGPT or Codex: the chat's working folder). Never use a SharePoint, OneDrive or Microsoft 365 connector or app, or a browser, to search, open, download, copy, move or save project files, even when one is connected (a mail connector is still used for mail). If the library is not synced to this PC, stop the work and tell the user to sync it: open the library in SharePoint in their browser, click **Sync**, sign in to OneDrive with their Maxxit account, wait until `MAXXiT Systems Team Site - <Library>` shows under `Maxxit Group` in File Explorer, then connect that folder to this chat (or say "check <skill>" so `maxxit:maxxit-setup` walks them through it). Never work around a missing sync.
 - **Always work on a copy** unless the user says to work in the open file — their instruction wins. Never write takeoff into a file another estimator has worked on. When they say to work in their open file, work in it directly: your session has its own view there, so nothing on their screen moves and REDBEAM never asks them to allow it.
   - Make one working copy in a `Takeoff` folder next to the source drawings in the client folder, e.g. `<Project>\1 Data\Client\<YYMMDD> - <request>\Takeoff\<set> - TAKEOFF.pdf`. Never put takeoffs in `1 Data\MAXXiT`.
   - Keep one file per session: save over it every time. Never create revisions (r2, r3) of a takeoff within a session.
