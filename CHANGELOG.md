@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.174 — 2026-12-15
+
+### The takeoff skill AI apps get
+
+- **Questions come as pick lists.** The precon-takeoff skill now tells AI apps to ask you through the app's own question pop-up (single- or multi-select options, their recommendation first) instead of making you type: approving or correcting the scope definition, longer stock, half or quarter yield. Typing is only for what no list can hold; apps without a pop-up offer short numbered options. Synced from the team skills repo (fingerprint 6979e571ddb2).
+
 ## 0.3.173 — 2026-12-15
 
 ### The takeoff skill AI apps get
