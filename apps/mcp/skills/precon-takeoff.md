@@ -1,7 +1,7 @@
 ---
 name: "precon-takeoff"
 description: "Use after precon intake is approved: define each scope from the drawings for the user's sign-off, then do the RedBeam takeoff with layouts, quantities, detail and finish call-outs."
-master: "2026-12-15 sha256:8d6a2a0fca54"
+master: "2026-12-15 sha256:6979e571ddb2"
 ---
 
 # Precon takeoff
@@ -20,6 +20,7 @@ Step 2 of the Maxxit estimating codex. It starts from a scope brief that the use
 ## Hard rules
 
 - **Hard stop: project files only from the synced SharePoint folder.** Find, read and save project files (drawings, specs, addenda, takeoffs, estimates, proposals, logs) only in the user's SharePoint library as OneDrive syncs it to their PC's file system, usually `%USERPROFILE%\Maxxit Group\MAXXiT Systems Team Site - <Library>\<Project>`, reached through a folder connected to this chat (Claude: **Add folder**; ChatGPT or Codex: the chat's working folder). Never use a SharePoint, OneDrive or Microsoft 365 connector or app, or a browser, to search, open, download, copy, move or save project files, even when one is connected (a mail connector is still used for mail). If the library is not synced to this PC, stop the work and tell the user to sync it: open the library in SharePoint in their browser, click **Sync**, sign in to OneDrive with their Maxxit account, wait until `MAXXiT Systems Team Site - <Library>` shows under `Maxxit Group` in File Explorer, then connect that folder to this chat (or say "check <skill>" so `maxxit:maxxit-setup` walks them through it). Never work around a missing sync.
+- **Ask with pick lists.** When you need the user's answer (a gate, a sign-off, a yes or no, a choice between options, which items apply), ask through the app's own question pop-up so they click instead of type. Claude: `AskUserQuestion` (1 to 4 questions per pop-up, 2 to 4 options each, `multiSelect: true` when more than one can apply; the user can always type their own answer under Other). ChatGPT or Codex: the app's own question prompt where it offers one (Codex: `request_user_input`). Put your recommendation first with "(Recommended)" on its label, and give each option a short label and a one-line effect. Ask related questions together in one pop-up, not one message each. Show the images and numbers the decision rests on in the reply first, then ask. Typing is only for what no list can hold (a PR #, a price, a reason, a name), and even then offer the likely values as options. Only where the app has no question pop-up, end the reply with short numbered options the user can answer with one number, recommendation first.
 - **Always work on a copy** unless the user says to work in the open file — their instruction wins. Never write takeoff into a file another estimator has worked on. When they say to work in their open file, work in it directly: your session has its own view there, so nothing on their screen moves and REDBEAM never asks them to allow it.
   - Make one working copy in a `Takeoff` folder next to the source drawings in the client folder, e.g. `<Project>\1 Data\Client\<YYMMDD> - <request>\Takeoff\<set> - TAKEOFF.pdf`. Never put takeoffs in `1 Data\MAXXiT`.
   - Keep one file per session: save over it every time. Never create revisions (r2, r3) of a takeoff within a session.
@@ -112,7 +113,7 @@ Step 2 of the Maxxit estimating codex. It starts from a scope brief that the use
    - the keynotes and general notes that govern it (step 2b), each tied to its areas and edges;
    - your assumptions and questions.
 6b. **Self-check before asking:** compare each field's area against the panels dimensioned on the enlarged plans (if any), and attach an overlay image of every outline on its sheet so the user can see the boundaries, not just the numbers. Zoom each overlay to edge level and reject any notch that lines up with a fixture, sign or grid break. Confirm that every spacing in the table cites a non-RCP source or is marked UNCONFIRMED, and that every RCP sheet's keynotes and general notes were read and each Maxxit one is tied to its areas and edges.
-7. **Stop.** Ask the user to approve or correct the definition. Call `redbeam_wait_for_person {for: "approve the scope definition"}` so REDBEAM shows that you are waiting for them.
+7. **Stop.** Ask the user to approve or correct the definition, in one pick-list pop-up (approve, or which scopes to change, plus a question per open item). Call `redbeam_wait_for_person {for: "approve the scope definition"}` so REDBEAM shows that you are waiting for them.
 
 ## B. Takeoff (after approval)
 
@@ -130,13 +131,13 @@ Step 2 of the Maxxit estimating codex. It starts from a scope brief that the use
    - **Count check per area:** members, boxes or panels laid out must equal those drawn. For tile grids, "cut at the edge" should be zero where the drawing shows whole modules; if not, the origin or area edge is off the grid. Size tile areas to an exact multiple of the module (a hair under, never over) to avoid sliver counts.
    - **Check the layout visually** with `redbeam_screenshot` (region, overlay on): close-ups draw the layout preview, so never zoom or turn the user's window to look.
    - **Check positions at the far edge, not only the count.** Compare the last laid-out members with the drawn members at the edge opposite the origin. A matching count can hide drift from a scale or spacing error. If the layout has drifted off the drawn members, recheck the scale against the drawn bay before handing back.
-   - Flag any run longer than the stock length (e.g. 8'-6" runs on 8' stock) and ask whether longer stock is available.
+   - Flag any run longer than the stock length (e.g. 8'-6" runs on 8' stock) and ask whether longer stock is available (a pick list of the longer lengths, or no).
    - **Seams aligned by default.** Joints between pieces in neighbouring runs must line up on common lines across the field, unless the user turns that off for the scope. Check it in a close-up of the layout preview and in the piece list (the cut position of each run's first joint). If runs start their stock at their own edge and the seams stagger, report it as a RedBeam gap and say how many stock pieces aligned seams would add or save.
 6. **Stock search and yield pass:**
    - Try each stock length the user names, or the schedule's lengths if they name none, and compare stock pieces for each.
    - Read the piece list for every layout, not a summary line, and reject any layout that leaves a piece under 2'-0". If every length leaves one, report it as a RedBeam gap.
    - Try half on each scope that has cut pieces, and keep it only where stock drops.
-   - Work out what quarter would save without applying it. If it helps, ask the user.
+   - Work out what quarter would save without applying it. If it helps, ask the user (pick list: half yield, quarter yield).
 7. **Save:** run `redbeam_save`.
    - If it refuses because another app wrote to the file (often SharePoint sync), do not start a new version. Tell the user and ask how to proceed. Only if they agree to a copy, run `redbeam_save_copy`, reopen it, confirm the scopes still carry their product type, specifications, directions and origins, re-enter anything lost, and make that copy the single working file from then on.
    - Tell the user which sheets carry the takeoff. Their screen is theirs: you cannot turn their page or switch on their layout preview. They can click your session in the Agents list to go to your sheet.
