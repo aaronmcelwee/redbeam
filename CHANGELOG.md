@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.175 — 2026-12-15
+
+### AI apps
+
+- **Agent calls no longer give up while REDBEAM sits behind your other windows.** Windows was slowing the main REDBEAM window down whenever it was covered or minimized, which is exactly where it is while an AI app works in it. A slower read, such as pulling the lines along a long dimension string, could then fail with "no window answered within 20s" even though it was still running. The main window now keeps full speed when it's out of sight, as every other REDBEAM window already did ([#257](https://github.com/aaronmcelwee/redbeam/issues/257)).
+
 ## 0.3.174 — 2026-12-15
 
 ### The takeoff skill AI apps get
