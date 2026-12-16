@@ -124,12 +124,28 @@ export function checkedPairs(grids: readonly GridBubble[], words: readonly Sheet
   return out
 }
 
-/** Inches per point from the architect's grid dimensions, when two or more agree within 1%, else null. */
+/**
+ * Inches per point from the architect's grid dimensions, when two or more agree
+ * within 1%, else null.
+ *
+ * The largest group that agrees, not the median's neighbours: every short
+ * number between two bubbles is a candidate (room numbers, door tags, spot
+ * levels), and on a metric set most of them are noise. #283: a 1:100 A0 plan
+ * paired its bubbles with 370, 465 and 103 as well as the 7000 / 3000 / 1850
+ * grid strings, the median landed on noise and the real scale was never
+ * reported. A tie goes to the group nearest the median, which is the old
+ * answer whenever the numbers are clean.
+ */
 export function gridScale(pairs: readonly GridPair[]): { inchesPerPoint: number; pairs: number } | null {
   const ks = pairs.map((p) => p.inchesPerPoint).sort((a, b) => a - b)
   if (ks.length < 2) return null
-  const mid = ks[Math.floor(ks.length / 2)]!, agree = ks.filter((k) => Math.abs(k / mid - 1) < 0.01)
-  return agree.length >= 2 ? { inchesPerPoint: agree.reduce((s, k) => s + k, 0) / agree.length, pairs: agree.length } : null
+  const mid = ks[Math.floor(ks.length / 2)]!
+  let best: number[] = [], bestAt = 0
+  for (const k of ks) {
+    const agree = ks.filter((x) => Math.abs(x / k - 1) < 0.01)
+    if (agree.length > best.length || (agree.length === best.length && Math.abs(k / mid - 1) < Math.abs(bestAt / mid - 1))) { best = agree; bestAt = k }
+  }
+  return best.length >= 2 ? { inchesPerPoint: best.reduce((s, k) => s + k, 0) / best.length, pairs: best.length } : null
 }
 
 function touches(a: Point, b: Point, regions: readonly Polygon[]): boolean {

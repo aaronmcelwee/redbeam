@@ -8442,7 +8442,9 @@ export default function Workspace({
           return {
             set: set === null ? null : asScale(set),
             bubbles: bubbles.length,
-            pairs: pairs.map((q) => ({ between: `${q.a}-${q.b}`, written: q.written, ...asScale(q.inchesPerPoint) })).slice(0, 20),
+            // The agreeing pairs first, so the twenty shown are the ones the answer stands on (#283).
+            pairs: (grid === null ? pairs : [...pairs].sort((p, q) => Math.abs(p.inchesPerPoint / grid.inchesPerPoint - 1) - Math.abs(q.inchesPerPoint / grid.inchesPerPoint - 1)))
+              .map((q) => ({ between: `${q.a}-${q.b}`, written: q.written, ...asScale(q.inchesPerPoint) })).slice(0, 20),
             ...(by !== null && architect !== null ? { architect: { by, ...asScale(architect), ...(grid ? { pairsAgreeing: grid.pairs } : {}), ...(tiles ? { gaps: tiles.gaps, tileInches: tiles.tileInches } : {}) } } : {}),
             ...(errorPercent !== null ? { errorPercent } : {}),
             verdict: by === null ? 'nothing on this sheet to check the scale against (no grid dimensions between bubbles, no tile grid in the areas)'
