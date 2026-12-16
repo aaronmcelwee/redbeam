@@ -25,4 +25,24 @@ describe('the first window', () => {
     expect(conf.app.windows).toHaveLength(1)
     expect(first.label).toBe('main')
   })
+
+  /*
+   * #257: two get_lines calls in a batch failed with "no window answered
+   * within 20s" while the window sat behind the person's work. The window
+   * says "still working" every two seconds from a timer, and Chromium slows a
+   * hidden page's timers (to once a minute after five minutes hidden), so the
+   * app heard silence and gave up. window.rs turns that slowing off for every
+   * later window, but the first window, where agents work, is built from
+   * tauri.conf.json, which had lost the flags. WebView2 also refuses a second
+   * window whose arguments differ from the first's.
+   */
+  it('runs at full speed while hidden, with the same arguments as every later window', () => {
+    const windowRs = read('../src-tauri/src/window.rs')
+    const later = /\.additional_browser_args\(\s*"([^"]*)"/.exec(windowRs)?.[1]
+    expect(later).toBeDefined()
+    expect(first.additionalBrowserArgs).toBe(later)
+    for (const flag of ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows']) {
+      expect(first.additionalBrowserArgs.split(' ')).toContain(flag)
+    }
+  })
 })
