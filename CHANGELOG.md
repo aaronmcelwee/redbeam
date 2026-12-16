@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.176 — 2026-12-16
+
+### AI apps
+
+- **Checking a sheet's scale finds the grid dimensions among other numbers.** When an AI app checked the scale against the grid dimensions written between the bubbles, every short number near those bubbles counted too (room numbers, tags, levels). On a busy metric plan they outnumbered the real dimensions, so the check said there was nothing to compare against even when 7000 mm and 3000 mm grid strings agreed on 1:100. It now goes with the largest group of dimensions that agree with each other, and lists those first ([#283](https://github.com/aaronmcelwee/redbeam/issues/283)).
+
 ## 0.3.175 — 2026-12-15
 
 ### AI apps

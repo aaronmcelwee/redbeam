@@ -52,4 +52,13 @@ describe('sheet scale', () => {
     expect(t.gaps).toBe(PYTHON.tile[1])
     expect(tileScale(segs, 0.18, [region], 24 / step)).toBeNull()        // tiles 24" apart: the scale is right
   })
+  it('finds the agreeing grid dimensions among unrelated numbers between the bubbles (#283)', () => {
+    const at = (a: string, b: string, inchesPerPoint: number) => ({ a, b, written: '', inchesPerPoint })
+    const k = 3.937                                            // 1:100 in inches per point
+    const noise = [0.41, 0.52, 0.11, 0.73, 0.29, 0.95, 0.66].map((x, i) => at(String(i), String(i + 1), x))
+    const g = gridScale([...noise, at('1', '2', k), at('2', '3', k * 1.002), at('A', 'B', k * 0.999)])!
+    expect(g.pairs).toBe(3)
+    expect(g.inchesPerPoint).toBeCloseTo(k * (1 + 1.002 + 0.999) / 3, 9)
+    expect(gridScale([...noise, at('1', '2', k)])).toBeNull()      // one dimension alone is not the architect's scale
+  })
 })
