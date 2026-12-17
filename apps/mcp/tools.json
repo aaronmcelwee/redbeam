@@ -839,7 +839,7 @@
     },
     {
       "name": "redbeam_check_tags",
-      "description": "The sheet's ceiling tags (a code with a height under it) against the areas: flags an area with no tag of its scope within 10 ft, a tag with no area, and another scope's tag inside an area. Clear every flag before hand-off.",
+      "description": "The sheet's ceiling tags (a code with a height under or over it) against the areas: flags an area with no tag of its scope within 10 ft, a tag with no area, and another scope's tag inside an area. Clear every flag before hand-off.",
       "inputSchema": {
         "type": "object",
         "properties": {

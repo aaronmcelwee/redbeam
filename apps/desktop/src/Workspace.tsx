@@ -8355,7 +8355,7 @@ export default function Workspace({
          */
         /*
          * Each area on its own tag, each tag with an area: the sheet's ceiling
-         * tags (a code with a height under it) against the areas of every scope
+         * tags (a code with a height under or over it) against the areas of every scope
          * named by such a code. domain ceilingTags.ts.
          */
         case 'snap_curves': {
@@ -8447,7 +8447,8 @@ export default function Workspace({
               .map((q) => ({ between: `${q.a}-${q.b}`, written: q.written, ...asScale(q.inchesPerPoint) })).slice(0, 20),
             ...(by !== null && architect !== null ? { architect: { by, ...asScale(architect), ...(grid ? { pairsAgreeing: grid.pairs } : {}), ...(tiles ? { gaps: tiles.gaps, tileInches: tiles.tileInches } : {}) } } : {}),
             ...(errorPercent !== null ? { errorPercent } : {}),
-            verdict: by === null ? 'nothing on this sheet to check the scale against (no grid dimensions between bubbles, no tile grid in the areas)'
+            verdict: by === null && pairs.length > 0 ? `no two of the ${pairs.length} dimension(s) found between bubbles agree within 1% and there is no tile grid in the areas, so no verdict: measure one long written dimension to check the scale by hand`
+              : by === null ? 'nothing on this sheet to check the scale against (no grid dimensions between bubbles, no tile grid in the areas)'
               : set === null ? 'no scale set: the architect\'s numbers give the one above'
               : wrong ? `the set scale is ${Math.abs(errorPercent!)}% off the architect's ${by}: set the scale above (every length and area changes)`
               : `the set scale agrees with the architect's ${by}`,
@@ -8574,7 +8575,7 @@ export default function Workspace({
           const words = wordsOnPage(pt, undefined).map((w) => ({ text: w.text, x0: w.box.x0 * W, y0: w.box.y0 * H, x1: w.box.x1 * W, y1: w.box.y1 * H }))
           const tags = [...ceilingTags(words, fpp, 1), ...givenSheetTags(ap.id, W, H)]
           const mine = tags.filter((t) => t.code === code), others = tags.filter((t) => t.code !== code)
-          if (!mine.length) return { error: `no ${code} tag on this sheet (a code with a height under it)` }
+          if (!mine.length) return { error: `no ${code} tag on this sheet (a code with a height under or over it)` }
           type Ring = Array<{ x: number; y: number }>
           const toPt = (r: Ring) => r.map((q) => ({ x: q.x * W, y: q.y * H }))
           const inside = (q: { x: number; y: number }, rings: Ring[]) => pointInRegion(q, rings)

@@ -95,7 +95,15 @@ function upperBound(a: number[], v: number) { let lo = 0, hi = a.length; while (
 
 export interface GridPair { a: string; b: string; written: string; inchesPerPoint: number }
 
-/** Each pair of neighbouring grid bubbles with the dimension the architect wrote between them, on the bubbles' side of the plan. */
+/**
+ * Each pair of neighbouring grid bubbles with the dimension the architect wrote
+ * between them, on the bubbles' side of the plan.
+ *
+ * A grid line has one bubble at each end, never two along the same row, so a
+ * label drawn twice in one row is a tag in a ring of a bubble's size (a window
+ * or wall type, #286: 04-04 and 02-02 gave 1" = 6'-10" and 7'-7") and none of
+ * that label's bubbles in the row are paired.
+ */
 export function checkedPairs(grids: readonly GridBubble[], words: readonly SheetWord[]): GridPair[] {
   const out: GridPair[] = []
   for (const ax of ['x', 'y'] as const) {
@@ -105,7 +113,10 @@ export function checkedPairs(grids: readonly GridBubble[], words: readonly Sheet
       const k = Math.round((ax === 'x' ? g.y : g.x) / 60)
       const l = rows.get(k); if (l) l.push(g); else rows.set(k, [g])
     }
-    for (const row of rows.values()) {
+    for (const all of rows.values()) {
+      const n = new Map<string, number>()
+      for (const g of all) n.set(g.label, (n.get(g.label) ?? 0) + 1)
+      const row = all.filter((g) => n.get(g.label) === 1)
       row.sort((p, q) => (ax === 'x' ? p.x - q.x : p.y - q.y))
       for (let i = 0; i + 1 < row.length; i++) {
         const a = row[i]!, b = row[i + 1]!

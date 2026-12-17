@@ -12,6 +12,16 @@ describe('ceiling tags', () => {
     expect(tags.map((t) => t.code)).toEqual(['CL50'])
     expect(tags[0]!.height).toBe("9' - 6\"")
   })
+  it('a height drawn above the code also makes a ceiling tag (#285: Revit oval over the trapezoid)', () => {
+    const tags = ceilingTags([w("10'-0\"", 100, 90), w('CL03', 100, 100), w('CL03', 400, 100), w("10'-0\"", 400, 90)], FPP)
+    expect(tags.map((t) => [t.code, t.height])).toEqual([['CL03', "10'-0\""], ['CL03', "10'-0\""]])
+    // the same in PDF space, y up: the height has the larger y
+    expect(ceilingTags([w("9'", 100, 110), w('CL03', 100, 100)], FPP, -1).map((t) => t.code)).toEqual(['CL03'])
+  })
+  it('a height under one tag is not read as the height over a mark below it', () => {
+    const tags = ceilingTags([w('CL05', 100, 100), w("9' - 6\"", 100, 110), w('L2', 100, 120)], FPP)
+    expect(tags.map((t) => t.code)).toEqual(['CL05'])
+  })
   it('reads the code in a scope label', () => {
     expect(scopeCode('CL50 - Wood')).toBe('CL50')
     expect(scopeCode('CLG-12 mesh')).toBe('CLG-12')
