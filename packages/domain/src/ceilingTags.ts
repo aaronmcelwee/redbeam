@@ -3,8 +3,8 @@
  *
  * Ported from the submittal's markup gate (maxxit-submittals
  * pipeline/pdfgate/gate.py _ceiling_tags, tag_check). An architect's ceiling
- * tag is a code drawn with a height just below it (CL05 over 9' - 6"), which
- * tells it from a light's or a door's mark. AB InBev CL50: the estimator's area
+ * tag is a code drawn with a height just below or above it (CL05 over 9' - 6"),
+ * which tells it from a light's or a door's mark. AB InBev CL50: the estimator's area
  * was 18 ft from the CL50 tag, on another ceiling. Coinbase: a CLG-6 island
  * inside the CLG-12 area was never cut out.
  *
@@ -29,19 +29,39 @@ const clean = (s: string) => s.trim().replace(/[”″]/g, '"').replace(/[’′
 /**
  * The sheet's ceiling tags. `down` is +1 when y grows down the sheet (REDBEAM's
  * normalized space) and -1 when it grows up (PDF space).
+ *
+ * The height is usually under the code (CL05 over 9' - 6"), but some sets draw
+ * it above (Revit tags with the height oval over the code's trapezoid, #285).
+ * Heights under codes are taken first; a code left without one then takes an
+ * unclaimed height just above it. Each height belongs to one code, so in a
+ * column of stacked tags the height under one code is not also read as the
+ * height over the next.
  */
 export function ceilingTags(words: readonly TagWord[], feetPerPoint: number, down: 1 | -1 = 1): CeilingTag[] {
   const near = HEIGHT_NEAR_FT / feetPerPoint
   const hts = words.filter((w) => HEIGHT_RE.test(clean(w.text))).map((w) => ({ at: mid(w), text: clean(w.text) }))
-  const out: CeilingTag[] = []
-  for (const w of words) {
+  const codes = words.flatMap((w) => {
     const t = w.text.trim().toUpperCase()
-    if (!TAG_RE.test(t)) continue
-    const p = mid(w)
-    const h = hts.find((h) => Math.abs(h.at.x - p.x) < near && (h.at.y - p.y) * down > 0 && (h.at.y - p.y) * down < near)
-    if (h) out.push({ code: t, at: p, height: h.text })
+    return TAG_RE.test(t) ? [{ code: t, at: mid(w) }] : []
+  })
+  const used = new Set<number>()
+  const height: Array<string | undefined> = codes.map(() => undefined)
+  for (const side of [1, -1] as const) {
+    codes.forEach((c, i) => {
+      if (height[i] !== undefined) return
+      let best = -1, bestD = Infinity
+      hts.forEach((h, j) => {
+        if (used.has(j) || Math.abs(h.at.x - c.at.x) >= near) return
+        const d = (h.at.y - c.at.y) * down * side
+        if (d > 0 && d < near && d < bestD) { best = j; bestD = d }
+      })
+      if (best >= 0) { used.add(best); height[i] = hts[best]!.text }
+    })
   }
-  return out
+  return codes.flatMap((c, i) => {
+    const h = height[i]
+    return h !== undefined ? [{ code: c.code, at: c.at, height: h }] : []
+  })
 }
 
 /** The tag code in a scope's label: "CL50", "CL50 - Wood", "CLG-12 Mesh". */

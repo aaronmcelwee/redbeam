@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.178 — 2026-12-17
+
+### AI apps
+
+- **Ceiling tags with the height drawn above the code are found.** Some drawing sets (Revit tags with the height oval over the code) put the ceiling height above the code instead of under it. Tracing an area from its tag, and checking areas against their tags, found no tags on those sheets. Both now read the height on either side, and each height belongs to one tag, so a stack of tags is not mixed up ([#285](https://github.com/aaronmcelwee/redbeam/issues/285)).
+- **Checking a sheet's scale no longer reads window and wall type marks as grid bubbles.** A type mark drawn in a circle the size of a grid bubble, repeated along a row, was paired with nearby dimensions and gave nonsense scales. A grid line has one bubble at each end, so a label that repeats along a row is now left out. When the dimensions found still don't agree, the answer says so and suggests measuring one long dimension by hand ([#286](https://github.com/aaronmcelwee/redbeam/issues/286)).
+
 ## 0.3.177 — 2026-12-17
 
 ### Quantities

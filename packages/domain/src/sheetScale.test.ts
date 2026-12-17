@@ -61,4 +61,10 @@ describe('sheet scale', () => {
     expect(g.inchesPerPoint).toBeCloseTo(k * (1 + 1.002 + 0.999) / 3, 9)
     expect(gridScale([...noise, at('1', '2', k)])).toBeNull()      // one dimension alone is not the architect's scale
   })
+  it('a label drawn twice along one row is a tag in a ring, not a grid line (#286)', () => {
+    const b = (label: string, x: number) => ({ label, axis: 'x' as const, x, y: 50 })
+    const grids = [b('A', 100), b('04', 170), b('04', 300), b('B', 375), b('C', 650)]
+    const words = [word("10'-0\"", 228, 70, 242, 78), word("30'-0\"", 505, 70, 520, 78)]
+    expect(checkedPairs(grids, words).map((p) => `${p.a}-${p.b} ${p.written}`)).toEqual(["A-B 10'-0\"", "B-C 30'-0\""])
+  })
 })
