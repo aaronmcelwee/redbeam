@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.177 — 2026-12-17
+
+### Quantities
+
+- **"Counted by hand" scopes now show up in the bill of materials.** A hand-counted scope (no product layout) used to give no lines at all, so counted items, like fins, devices or hangers, never reached the estimate. Each one now gets a Count line in EA, plus Length, Area and Perimeter when it holds runs or areas. Each sheet is measured at its own scale ([#281](https://github.com/aaronmcelwee/redbeam/issues/281), [#158](https://github.com/aaronmcelwee/redbeam/issues/158)).
+- **Every count point counts.** An AI app can put a whole row of count points into one markup. The scope counted that as one item, and now it counts every point, the same as clicking each one.
+
 ## 0.3.176 — 2026-12-16
 
 ### AI apps

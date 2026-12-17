@@ -252,9 +252,15 @@ export function linearFeet(markups: Markup[], cal: Calibration): number {
   return total
 }
 
-/** Number of count markups. */
+/**
+ * Items counted: every point of every count markup. The canvas makes one
+ * markup per click, but an agent's create_markup can put a whole row in one
+ * (#281: 361 fins in a handful of markups counted as a handful).
+ */
 export function countEach(markups: Markup[]): number {
-  return markups.filter((m) => m.kind === 'count').length
+  let n = 0
+  for (const m of markups) if (m.kind === 'count') for (const r of m.rings) n += r.length
+  return n
 }
 
 /**
