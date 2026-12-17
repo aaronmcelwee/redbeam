@@ -139,6 +139,30 @@ describe('blockers rather than zeros', () => {
     expect(r.quantities).toEqual([])
   })
 
+  it('gives a hand-counted scope its count, length and area as verified lines (#281)', () => {
+    const m = (id: string, kind: Markup['kind'], ring: Array<{ x: number; y: number }>, pageId = 'p1'): Markup =>
+      ({ id, scopeId: 's', documentId: 'd', pageId, kind, rings: [ring] })
+    const counted = { ...base({ productType: 'custom_assembly' }), scopeType: 'count' as const }
+    const pts = (n: number) => Array.from({ length: n }, (_, i) => ({ x: 0.1 + i * 0.01, y: 0.5 }))
+    const markups = [
+      m('row', 'count', pts(5)),                                // an agent's row of five in one markup
+      m('one', 'count', [{ x: 0.2, y: 0.2 }]),                  // one click on the canvas
+      m('run', 'polyline', [{ x: 0.1, y: 0.1 }, { x: 0.6, y: 0.1 }]),   // 500 pt = 50 ft
+      m('room', 'area', [{ x: 0, y: 0 }, { x: 0.1, y: 0 }, { x: 0.1, y: 0.1 }, { x: 0, y: 0.1 }]),   // 10 ft x 10 ft
+    ]
+    const r = calculatePieces(counted, markups, cal, { scopeDirection: null, pageSize: page })
+    expect(r.blockers).toEqual([])
+    expect(r.confidence).toBe('verified')
+    expect(r.quantities.map((q) => [q.itemKey, q.quantity, q.unit])).toEqual([
+      ['count_ea', 6, 'EA'], ['length_lf', 50, 'LF'], ['area_sf', 100, 'SF'], ['perimeter_lf', 40, 'LF'],
+    ])
+    // A run on a sheet with no scale is left out and said, not read as zero.
+    const off = calculatePieces(counted, [m('a', 'count', pts(2)), m('r', 'polyline', [{ x: 0, y: 0 }, { x: 1, y: 0 }], 'p2')], cal,
+      { scopeDirection: null, pageSize: page, calibrations: new Map([['p1', cal]]) })
+    expect(off.quantities.map((q) => q.quantity)).toEqual([2])
+    expect(off.warnings?.[0]).toContain('no scale')
+  })
+
   /**
    * This used to assert the opposite: that baffles and planks returned a
    * blocker reading "not verified against the Qt build" and no numbers.

@@ -197,6 +197,8 @@ describe('perimeterFeet / linearFeet / countEach', () => {
 
   it('counts count markups', () => {
     expect(countEach([mk('count', [{ x: 0.1, y: 0.1 }]), mk('count', [{ x: 0.2, y: 0.2 }])])).toBe(2)
+    // Every point counts: an agent can put a whole row in one count markup (#281).
+    expect(countEach([mk('count', [{ x: 0.1, y: 0.1 }, { x: 0.2, y: 0.1 }, { x: 0.3, y: 0.1 }])])).toBe(3)
   })
 })
 

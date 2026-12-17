@@ -19,7 +19,7 @@
  */
 
 import { resolveScaleForRings, type ScaleRegion } from './scaleRegion.js'
-import { ringToPoints, type Calibration, type Markup, type Scope } from './scope.js'
+import { areaSquareFeet, countEach, linearFeet, perimeterFeet, ringToPoints, type Calibration, type Markup, type Scope } from './scope.js'
 import { polylineLength, trimEdgeLengths, trimPiecesForEdges, type Point, type Polygon, type Region } from './geometry.js'
 import { ringsOverlap, subtractRings } from './clip.js'
 import { areaRegion } from './cuts.js'
@@ -637,6 +637,53 @@ function linearParts(
   }
 }
 
+/**
+ * A "Counted by hand" scope: no layout to make, but what was taken off is
+ * still the order. Its count markers (every point), its runs and its areas
+ * become lines, each measured at its own sheet's scale.
+ *
+ * Until 0.3.177 this answered no lines at all, so 361 fins an agent counted
+ * never reached the bill (#281, #158; Aaron, 2026-12-17: yes, add them).
+ * The numbers are measurements, not a layout, so they are verified.
+ */
+function handCounted(mine: readonly Markup[], cal: Calibration, opts: PieceOptions): PieceResult {
+  const calFor = (pageId: string): Calibration | null => {
+    const c = opts.calibrations?.get(pageId) ?? (opts.calibrations === undefined ? cal : null)
+    if (c === null) return null
+    const size = opts.pageSizes?.get(pageId) ?? opts.pageSize
+    const regions = opts.scaleRegions?.get(pageId) ?? []
+    const measured = mine.filter((m) => m.pageId === pageId && m.kind !== 'count').map((m) => m.rings[0] ?? [])
+    const fpp = regions.length > 0 ? resolveScaleForRings(measured, regions, c.feetPerPoint).feetPerPoint : c.feetPerPoint
+    return fpp === null || !(fpp > 0) ? null : { feetPerPoint: fpp, pageWidth: size.width, pageHeight: size.height }
+  }
+  const count = countEach([...mine])
+  let sf = 0, perimeter = 0, lf = 0, unscaled = 0
+  for (const pageId of new Set(mine.filter((m) => m.kind !== 'count').map((m) => m.pageId))) {
+    const here = mine.filter((m) => m.pageId === pageId)
+    const c = calFor(pageId)
+    if (c === null) { unscaled++; continue }
+    sf += areaSquareFeet([...here], c)
+    perimeter += perimeterFeet([...here], c)
+    lf += linearFeet([...here], c)
+  }
+  const r1 = (x: number): number => Math.round(x * 10) / 10
+  const quantities: PieceQuantity[] = [
+    { itemKey: 'count_ea', label: 'Count', quantity: count, unit: 'EA' },
+    { itemKey: 'length_lf', label: 'Length', quantity: r1(lf), unit: 'LF' },
+    { itemKey: 'area_sf', label: 'Area', quantity: r1(sf), unit: 'SF' },
+    { itemKey: 'perimeter_lf', label: 'Perimeter', quantity: r1(perimeter), unit: 'LF' },
+  ]
+  const shown = quantities.filter((q) => q.quantity > 0)
+  // A scope that holds nothing yet, or only markups on unscaled sheets, says so rather than reading as zero.
+  if (shown.length === 0 && unscaled > 0) return { productType: 'custom_assembly', quantities: [], cells: [], runs: [], blockers: noGroups(mine) }
+  return {
+    productType: 'custom_assembly', cells: [], runs: [], blockers: [],
+    quantities: shown,
+    confidence: 'verified',
+    ...(unscaled > 0 ? { warnings: [`${unscaled} sheet${unscaled === 1 ? '' : 's'} with runs or areas but no scale: those are left out of Length and Area`] } : {}),
+  }
+}
+
 export function calculatePieces(
   scope: Scope,
   markups: readonly Markup[],
@@ -650,11 +697,7 @@ export function calculatePieces(
   if (product === 'custom_pattern') return calculatePattern(scope, markups, cal, opts)
 
   const blockers = missingRequiredMeasures(product, specs)
-  if (product === 'custom_assembly') {
-    // Quantified by hand. Not a blocker and not a zero — there is simply no
-    // machine calculation to make, which is what the Qt build says too.
-    return { productType: product, quantities: [], cells: [], runs: [], blockers: [] }
-  }
+  if (product === 'custom_assembly') return handCounted(mine, cal, opts)
   if (blockers.length > 0) return { productType: product, quantities: [], cells: [], runs: [], blockers }
 
   // No grid and no direction: a length, divided by a part.
