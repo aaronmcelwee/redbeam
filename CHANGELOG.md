@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.179 — 2026-12-18
+
+### The takeoff skill AI apps get
+
+- **A shorter takeoff skill with no conflicting rules.** The precon-takeoff skill AI apps get is about 700 words shorter. Rules that were said twice now appear once, job-by-job stories are folded into the rule they taught, and trim, keynote and wording rules point to the one skill that owns them (precon-intake, reading-drawing-sets, precon-language, scope-drafting) instead of restating them. Its description now opens "Step 2 of 5 (takeoff)". No step was removed. Synced from the team skills repo (fingerprint e6727a7904de).
+
 ## 0.3.178 — 2026-12-17
 
 ### AI apps
