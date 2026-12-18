@@ -1844,8 +1844,33 @@ fn append_document_if_unchanged(
     expected_sha256: &str,
     expected_length: u64,
 ) -> Result<DocumentWrite, String> {
+    append_document_with(target, tail, expected_sha256, expected_length, |file, tail| {
+        use std::io::Write;
+        file.write_all(tail)?;
+        file.sync_all()
+    })
+}
+
+/// [`append_document_if_unchanged`], with the step that adds the tail passed
+/// in so a test can make it fail the way Windows does.
+///
+/// When adding the tail fails, the drawing is cut back to its original length
+/// and then saved the other way: the checked original and the tail are copied
+/// into a temporary file beside it, which replaces it. Windows refuses to grow
+/// some files at all ("file system limitation", os error 665: an NTFS file
+/// split into too many fragments after thousands of small appends, or a
+/// compressed or sparse one), and a fresh copy is one it can write. REDBEAM
+/// never refuses to save, so a drawing that cannot take an update still gets
+/// the work, in one piece.
+fn append_document_with(
+    target: &Path,
+    tail: &[u8],
+    expected_sha256: &str,
+    expected_length: u64,
+    add_tail: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>,
+) -> Result<DocumentWrite, String> {
     use sha2::{Digest, Sha256};
-    use std::io::{Read, Seek, SeekFrom, Write};
+    use std::io::{Read, Seek, SeekFrom};
 
     if !target.is_file() {
         return Err("not a file".into());
@@ -1877,15 +1902,69 @@ fn append_document_if_unchanged(
     }
     let written = file
         .seek(SeekFrom::Start(expected_length))
-        .and_then(|_| file.write_all(tail))
-        .and_then(|_| file.sync_all());
-    if let Err(e) = written {
-        let _ = file.set_len(expected_length);
-        let _ = file.sync_all();
-        return Err(format!("could not add the update: {e}"));
-    }
+        .and_then(|_| add_tail(&mut file, tail));
     hasher.update(tail);
-    Ok(DocumentWrite::Written { fingerprint: hex(&hasher.finalize()) })
+    let fingerprint = hex(&hasher.finalize());
+    let Err(append_error) = written else {
+        return Ok(DocumentWrite::Written { fingerprint });
+    };
+    let _ = file.set_len(expected_length);
+    let _ = file.sync_all();
+    rewrite_with_tail(file, target, tail, expected_length)
+        .map(|written| written.unwrap_or(DocumentWrite::Written { fingerprint }))
+        .map_err(|e| format!("could not add the update ({append_error}), nor save a fresh copy: {e}"))
+}
+
+/// Save `target` as a fresh file: its first `length` bytes (read through
+/// `file`, the handle that checked them) and then `tail`, written to a
+/// temporary file in the same folder that then replaces it.
+///
+/// `Ok(None)` when it was written; `Ok(Some(Busy))` when Windows would not let
+/// the copy replace the drawing (open in Bluebeam), as in
+/// [`write_document_if_unchanged`]. The drawing is untouched unless the
+/// rename succeeds.
+fn rewrite_with_tail(
+    mut file: fs::File,
+    target: &Path,
+    tail: &[u8],
+    length: u64,
+) -> Result<Option<DocumentWrite>, String> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+
+    let dir = target.parent().ok_or("has no parent folder")?;
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let temp = dir.join(format!(".{name}.redbeam-{nonce}.tmp"));
+    let written = (|| -> std::io::Result<()> {
+        let mut out = fs::File::create(&temp)?;
+        file.seek(SeekFrom::Start(0))?;
+        let copied = std::io::copy(&mut (&mut file).take(length), &mut out)?;
+        if copied != length {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "the drawing got shorter while it was copied",
+            ));
+        }
+        out.write_all(tail)?;
+        out.sync_all()
+    })();
+    // Windows will not rename over a file this process still holds open.
+    drop(file);
+    if let Err(e) = written {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("could not write a temporary copy: {e}"));
+    }
+    if let Err(e) = fs::rename(&temp, target) {
+        let _ = fs::remove_file(&temp);
+        return Ok(Some(DocumentWrite::Busy { message: e.to_string() }));
+    }
+    Ok(None)
 }
 
 
@@ -2795,6 +2874,25 @@ mod tests {
         let out = append_document_if_unchanged(&target, b"+tail", &sha256_hex(b"old"), 3).unwrap();
         assert_eq!(out, DocumentWrite::Written { fingerprint: sha256_hex(b"old+tail") });
         assert_eq!(fs::read(&target).unwrap(), b"old+tail");
+    }
+
+    #[test]
+    fn append_document_saves_a_fresh_copy_when_the_file_cannot_grow() {
+        let root = temp_dir("append-limit");
+        write_file(&root, "A.pdf", b"old");
+        let target = root.join("A.pdf");
+        // What Windows says for a file too fragmented to extend (os error 665).
+        let out = append_document_with(&target, b"+tail", &sha256_hex(b"old"), 3, |file, tail| {
+            use std::io::Write;
+            file.write_all(&tail[..2])?;
+            Err(std::io::Error::other("file system limitation"))
+        })
+        .unwrap();
+        assert_eq!(out, DocumentWrite::Written { fingerprint: sha256_hex(b"old+tail") });
+        assert_eq!(fs::read(&target).unwrap(), b"old+tail");
+        // No temporary copy left behind.
+        let left: Vec<_> = fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("A.pdf")]);
     }
 
     #[test]

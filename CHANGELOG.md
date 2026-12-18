@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.180 — 2026-12-18
+
+### Saving
+
+- **A drawing Windows will not add to is still saved.** REDBEAM saves by adding a small update to the end of the drawing. On some drawings, usually one that has taken thousands of these updates, Windows refuses to make the file any bigger ("file system limitation"), and every auto-save failed. When that happens REDBEAM now writes a fresh copy of the drawing with the update and puts it in place of the old one, so the work is saved and later saves work again ([#290](https://github.com/aaronmcelwee/redbeam/issues/290)).
+
 ## 0.3.179 — 2026-12-18
 
 ### The takeoff skill AI apps get
