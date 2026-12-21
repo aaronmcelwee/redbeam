@@ -248,6 +248,47 @@ describe('traceField: Coinbase blind test (2026-11-27)', () => {
   })
 })
 
+describe('traceField on a crosshatch at 45 degrees to its field (#247, #279)', () => {
+  // About 5.4 x 16.8 ft at 1/8" = 1'-0", as reported, inside its drawn rectangle.
+  const W = 48.6, H = 151.2
+  const trace = (turn: number, spacing: number, drawn: 'rectangle' | 'bevel') => {
+    const a = (turn * Math.PI) / 180
+    const at = (x: number, y: number): Point => ({ x: 300 + x * Math.cos(a) - y * Math.sin(a), y: 300 + x * Math.sin(a) + y * Math.cos(a) })
+    const rect = [at(0, 0), at(W, 0), at(W, H), at(0, H)]
+    // The same rectangle with a corner cut off by a drawn line, 10 pt by 5.
+    const cut = [at(10, 0), at(W, 0), at(W, H), at(0, H), at(0, 5)]
+    const edge = drawn === 'bevel' ? cut : rect
+    const segs = [...hatch(edge, { spacing, angle: 45 + turn, gap: 0 }), ...hatch(edge, { spacing, angle: 135 + turn, gap: 0 })]
+    for (const ring of drawn === 'bevel' ? [rect, cut] : [rect]) ring.forEach((p, i) => { const q = ring[(i + 1) % ring.length]!; segs.push(p.x, p.y, q.x, q.y) })
+    const c = at(W / 2, H / 2)
+    const r = traceField({
+      segments: norm(segs), page: PAGE, seed: { x: c.x / PAGE.width, y: c.y / PAGE.height }, frame: { x0: 0.2, y0: 0.2, x1: 0.5, y1: 0.8 },
+      options: { cellPoints: 0.75, minWidthPoints: 11, fitEdges: true },
+    })
+    if (!r.ok) throw new Error(r.message)
+    const ring = r.fields[0]!.rings[0]!.map((p) => ({ x: p.x * PAGE.width, y: p.y * PAGE.height }))
+    const perimeter = ring.reduce((n, p, i) => { const q = ring[(i + 1) % ring.length]!; return n + Math.hypot(q.x - p.x, q.y - p.y) }, 0)
+    return { ring, perimeter, area: regionArea([ring]) }
+  }
+
+  it('follows the drawn rectangle to its corners, not the ends of the other strokes', () => {
+    for (const turn of [0, 10]) {
+      for (const spacing of [3, 6]) {
+        const { ring, perimeter, area } = trace(turn, spacing, 'rectangle')
+        expect(ring.length, `${turn} ${spacing}`).toBeLessThanOrEqual(6)
+        expect(Math.abs(perimeter / (2 * (W + H)) - 1), `${turn} ${spacing}`).toBeLessThan(0.005)
+        expect(Math.abs(area / (W * H) - 1), `${turn} ${spacing}`).toBeLessThan(0.005)
+      }
+    }
+  })
+
+  it('keeps a corner that is drawn cut off', () => {
+    const { area } = trace(0, 3, 'bevel')
+    expect(area).toBeLessThan(W * H - 0.5 * 25)
+    expect(area).toBeGreaterThan(0.99 * (W * H - 25))
+  })
+})
+
 describe('dilateXY and erodeXY', () => {
   // The slow, obvious meaning: a cell is set when a set cell lies within rx
   // along its row of a cell within ry down its column.

@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.181 — 2026-12-21
+
+### Quantities
+
+- **Tracing a crosshatched ceiling follows its drawn edge instead of zig-zagging.** On a crosshatch at 45 degrees to its field, the traced outline ran along the ends of the hatch strokes and cut the corners off, which made the perimeter about 30% too long and threw off trim and panel counts. REDBEAM was taking the hatch's second set of strokes for edges. The outline now sits on the drawn edge and turns at its corners. Areas traced with an earlier version keep their old outline; trace them again to fix them. A hatch with no line drawn around it is still outlined from its stroke ends ([#279](https://github.com/aaronmcelwee/redbeam/issues/279), [#247](https://github.com/aaronmcelwee/redbeam/issues/247)).
+
 ## 0.3.180 — 2026-12-18
 
 ### Saving
