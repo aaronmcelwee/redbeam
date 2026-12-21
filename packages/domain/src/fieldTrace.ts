@@ -529,6 +529,55 @@ function selfCrosses(ring: Polygon): boolean {
   return false
 }
 
+/** Where two drawn segments meet, when both are drawn at least to within a point of it. */
+function drawnCorner(lines: Float64Array, a: number, b: number): Point | null {
+  const ax = lines[a * 4]!, ay = lines[a * 4 + 1]!, bx = lines[b * 4]!, by = lines[b * 4 + 1]!
+  const ux = lines[a * 4 + 2]! - ax, uy = lines[a * 4 + 3]! - ay, vx = lines[b * 4 + 2]! - bx, vy = lines[b * 4 + 3]! - by
+  const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy), cross = ux * vy - uy * vx
+  if (lu === 0 || lv === 0 || Math.abs(cross) < 0.1 * lu * lv) return null
+  const t = ((bx - ax) * vy - (by - ay) * vx) / cross, q = ((bx - ax) * uy - (by - ay) * ux) / cross
+  if (t < -1 / lu || t > 1 + 1 / lu || q < -1 / lv || q > 1 + 1 / lv) return null
+  return { x: ax + t * ux, y: ay + t * uy }
+}
+
+/** Whether the corner at `x` where lines `a` and `b` meet is drawn cut off: a line from one to the other within `reach` of it. */
+function drawnBevel(lines: Float64Array, a: number, b: number, x: Point, reach: number): boolean {
+  const on = (px: number, py: number, k: number) => nearestOn(px, py, lines[k * 4]!, lines[k * 4 + 1]!, lines[k * 4 + 2]!, lines[k * 4 + 3]!).d <= 1
+  const off = (px: number, py: number) => { const d = Math.hypot(px - x.x, py - x.y); return d > 1 && d <= reach }
+  for (let k = 0; k < lines.length / 4; k++) {
+    if (k === a || k === b) continue
+    const px = lines[k * 4]!, py = lines[k * 4 + 1]!, qx = lines[k * 4 + 2]!, qy = lines[k * 4 + 3]!
+    if (!off(px, py) || !off(qx, qy)) continue
+    if ((on(px, py, a) && on(qx, qy, b) && !on(px, py, b) && !on(qx, qy, a)) || (on(px, py, b) && on(qx, qy, a) && !on(px, py, a) && !on(qx, qy, b))) return true
+  }
+  return false
+}
+
+/**
+ * The strokes of a crosshatch's other directions: near the point, a family
+ * at another angle spaced like the pattern itself. They end at the field's
+ * edge as the pattern's own strokes do, so an edge fitted to them is a
+ * sawtooth along the stroke ends (#247, #279). Only strokes on the family's
+ * spacing are taken: a wall or soffit line in the same direction is not.
+ */
+function crossHatchStrokes(
+  segs: Float64Array, nSeg: number, angle: number, gapPoints: number, inFamily: (i: number, a0: number) => boolean,
+  box: { x0: number; y0: number; x1: number; y1: number }, sx: number, sy: number,
+): Set<number> {
+  const out = new Set<number>()
+  for (let radius = 20; radius <= 640; radius *= 2) {
+    const near = patternAngles(segs, nSeg, sx, sy, radius, 40)
+    if (near.count < 24) continue
+    for (const { angle: other } of near.angles) {
+      if (angleGap(other, angle) < 5) continue
+      const lat = hatchMembers(segs, nSeg, other, inFamily, box, sx, sy)
+      if (lat !== null && lat.period <= 2 * gapPoints) for (const i of lat.members) out.add(i)
+    }
+    break
+  }
+  return out
+}
+
 /**
  * The outline's corners moved onto the drawn lines they sit along (Coinbase
  * blind test #10: a slanted glazing line and a rotunda traced as stairs).
@@ -536,8 +585,14 @@ function selfCrosses(ring: Polygon): boolean {
  * more neighbouring candidates whose fitted points stay as far apart as the
  * corners were move. A run on a curve fits too, each corner to its own
  * piece of the curve. Nothing moves if the ring would cross itself.
+ *
+ * `cornerReach` > 0 also puts back corners the trace cut off: on a hatch at
+ * 45 degrees to its field, the open bevels every corner (#247, #279). Where
+ * the ring steps from one drawn line to another and both are drawn to where
+ * they meet, no further than `cornerReach` away, the meeting point goes in. A
+ * bevel that is really drawn stays.
  */
-export function fitRingToLines(ring: Polygon, lines: Float64Array, tol: number): { ring: Polygon; moved: number } {
+export function fitRingToLines(ring: Polygon, lines: Float64Array, tol: number, cornerReach = 0): { ring: Polygon; moved: number } {
   const n = ring.length, m = lines.length / 4
   if (n < 4 || m === 0) return { ring, moved: 0 }
   const seg: number[] = []
@@ -587,7 +642,28 @@ export function fitRingToLines(ring: Polygon, lines: Float64Array, tol: number):
   let moved = 0
   const out = ring.map((p, i) => { if (take[i] && fit[i] !== null) { moved++; return fit[i]! } return p })
   if (moved === 0 || selfCrosses(out)) return { ring, moved: 0 }
-  return { ring: out, moved }
+  if (!(cornerReach > 0)) return { ring: out, moved }
+  const squared: Polygon = []
+  const from = take.indexOf(1)
+  for (let k = 0; k < n;) {
+    const i = (from + k) % n
+    squared.push(out[i]!)
+    // On to the next corner on a line; what lies between is the bevel, if the lines meet past it.
+    let step = 1
+    if (take[i]) {
+      while (step < n && !take[(i + step) % n]) step++
+      const j = (i + step) % n
+      const x = i === j || seg[i] === seg[j] ? null : drawnCorner(lines, seg[i]!, seg[j]!)
+      let bevel = x !== null
+      for (let q = 0; bevel && q <= step; q++) {
+        const p = out[(i + q) % n]!, d = Math.hypot(x!.x - p.x, x!.y - p.y)
+        if (d > cornerReach || (d < 1e-6 && (q === 0 || q === step))) bevel = false
+      }
+      if (bevel && !drawnBevel(lines, seg[i]!, seg[j]!, x!, cornerReach)) { squared.push(x!); k += step; continue }
+    }
+    k++
+  }
+  return { ring: selfCrosses(squared) ? out : squared, moved }
 }
 
 export function traceField(input: FieldTraceInput): FieldTraceResult {
@@ -889,13 +965,18 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
   // Lines an edge may be fitted to: every drawn segment not of the pattern.
   let fitted = 0
   const fitTol = Math.max(2 * c, 1.5 * (diag.hatch?.periodPoints ?? diag.strokeGapPoints))
+  // The open's square cuts a corner that points along the strokes back by its own width.
+  const cornerReach = (2 * rOpen + 1) * c + diag.strokeGapPoints
   let edgeLines: Float64Array | null = null
   if (o.fitEdges === true) {
     const keep: number[] = []
+    const crossing = angle !== null && source === 'linework'
+      ? crossHatchStrokes(segs, nSeg, angle, diag.hatch?.periodPoints ?? diag.strokeGapPoints, inFamily, box, sx, sy)
+      : new Set<number>()
     for (let i = 0; i < nSeg; i++) {
       const ax = segs[i * 4]!, ay = segs[i * 4 + 1]!, bx = segs[i * 4 + 2]!, by = segs[i * 4 + 3]!
       if (Math.hypot(bx - ax, by - ay) < 1) continue
-      if (angle !== null && inFamily(i, angle)) continue
+      if ((angle !== null && inFamily(i, angle)) || crossing.has(i)) continue
       if (Math.max(ax, bx) < box.x0 || Math.min(ax, bx) > box.x1 || Math.max(ay, by) < box.y0 || Math.min(ay, by) > box.y1) continue
       keep.push(ax, ay, bx, by)
     }
@@ -975,7 +1056,7 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
     for (const ring of boundaryRings(local, lw, lh, 10_000)) {
       let simple = simplifyRing(ring.map(([lx, ly]) => toPoint(lx, ly)), eps, 20_000)
       if (o.fitEdges === true && edgeLines !== null) {
-        const fit = fitRingToLines(simple, edgeLines, fitTol)
+        const fit = fitRingToLines(simple, edgeLines, fitTol, cornerReach)
         if (fit.moved > 0) { simple = simplifyRing(fit.ring, Math.max(0.25, c / 2), 20_000); fitted += fit.moved }
       }
       if (simple.length >= 3) rings.push(simple)
