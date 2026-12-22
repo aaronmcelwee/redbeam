@@ -625,7 +625,44 @@
   font-variant-numeric: tabular-nums;
   color: var(--ads-ink-3);
 }
-.sheetscopes { display: inline-flex; align-items: center; gap: var(--ads-sp-1); }
+.sheetscopes {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ads-sp-1);
+  /* An 8px dot is a small thing to point at: the cell answers for the row's height. */
+  padding: var(--ads-sp-2) var(--ads-sp-1);
+  margin: calc(-1 * var(--ads-sp-2)) calc(-1 * var(--ads-sp-1));
+}
+/*
+ * The dots opened out, with their names. Placed so its first dot covers the
+ * row's first dot: the offsets are the card's border and padding, and half
+ * of its first line.
+ */
+.dotnames {
+  --dotline: 20px;
+  position: fixed;
+  z-index: 120;
+  box-sizing: border-box;
+  max-width: 320px;
+  margin: calc(-1 * (var(--ads-sp-1) + 1px + var(--dotline) / 2)) 0 0 calc(-1 * (var(--ads-sp-2) + 1px));
+  padding: var(--ads-sp-1) var(--ads-sp-3) var(--ads-sp-1) var(--ads-sp-2);
+  border: 1px solid var(--ads-line);
+  border-radius: var(--ads-radius-s);
+  background: var(--rb-flyout-solid);
+  color: var(--ads-ink);
+  font-size: var(--ads-text-sm);
+  line-height: var(--dotline);
+  box-shadow: var(--rb-shadow-tooltip);
+  pointer-events: none;
+  animation: dotnames-open var(--rb-motion-fast) var(--rb-ease-decel);
+}
+.dotname { display: flex; align-items: center; gap: var(--ads-sp-2); }
+.dotname > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dotname.loose { color: var(--ads-ink-2); }
+@keyframes dotnames-open {
+  from { clip-path: inset(0 100% calc(100% - 28px) 0); }
+  to { clip-path: inset(0); }
+}
 /* Past the cap — see `sheetDots` — the rest are a count, in the caption voice. */
 .sheetmore {
   font-family: var(--rb-figures);

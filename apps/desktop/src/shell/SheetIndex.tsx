@@ -12,9 +12,11 @@
  * current sheet into view, because that is a DOM concern.
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronRight, Glyph, Search } from './icons.js'
 import { hasSheetActions, SheetMenu, type SheetActions } from './SheetMenu.js'
 import { BookmarkTree } from './BookmarkTree.js'
+import { useClampedPopover } from './popover.js'
 import {
   buildSheetIndex, filterSheets, sheetDots, type SheetIndexInput, type SheetMark, type SheetRow,
 } from './sheets.js'
@@ -298,6 +300,7 @@ export function SheetIndex({
  * moves because this cell has a budget and the number has its own.
  */
 function SheetDots({ row }: { row: SheetRow }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   const dots: SheetMark[] = [...row.scopes, ...row.marks]
   if (!row.hasTakeoff && dots.length === 0) return null
   const { shown, more } = sheetDots(dots)
@@ -308,14 +311,63 @@ function SheetDots({ row }: { row: SheetRow }) {
     others === '' ? '' : `Markups in no scope: ${others}`,
   ].filter((s) => s !== '').join('. ') || 'Carries takeoff in no scope'
   return (
-    <span className="sheetscopes" role="img" aria-label={said} title={said}>
+    <span
+      className="sheetscopes"
+      role="img"
+      aria-label={said}
+      // Empty, so the row's own tooltip does not open over the names.
+      title=""
+      onPointerEnter={(e) => {
+        const first = e.currentTarget.querySelector('.sheetdot')?.getBoundingClientRect()
+        if (first !== undefined) setAt({ x: first.left, y: first.top + first.height / 2 })
+      }}
+      onPointerLeave={() => setAt(null)}
+    >
       {shown.length === 0 && <span className="sheetdot unscoped" />}
-      {shown.map((s) => (
-        s.color === null
-          ? <span key={s.id} className="sheetdot unscoped" />
-          : <span key={s.id} className="sheetdot" style={{ background: s.color }} />
-      ))}
+      {shown.map((s) => <Dot key={s.id} color={s.color} />)}
       {more > 0 && <span className="sheetmore">+{more}</span>}
+      {at !== null && <DotNames at={at} row={row} onClose={() => setAt(null)} />}
     </span>
+  )
+}
+
+function Dot({ color }: { color: string | null }) {
+  return color === null
+    ? <span className="sheetdot unscoped" />
+    : <span className="sheetdot" style={{ background: color }} />
+}
+
+/**
+ * The dots, opened out: each one with the name of what it is.
+ *
+ * Aaron, 2026-12-22: "When you hover over them, they expand to show the scope
+ * they are". The first dot stays exactly where it was and its name unfolds to
+ * the right of it, over the drawing, so the sheet's own name stays readable;
+ * the rest follow below, past the cap too. The pointer goes through it, so
+ * running down the list opens each row's in turn.
+ */
+function DotNames({ at, row, onClose }: { at: { x: number; y: number }; row: SheetRow; onClose: () => void }) {
+  const clamp = useClampedPopover<HTMLDivElement>(true, [at.x, at.y, row])
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  // The list can scroll out from under a pointer that has not moved.
+  useEffect(() => {
+    const close = () => closeRef.current()
+    window.addEventListener('scroll', close, true)
+    return () => window.removeEventListener('scroll', close, true)
+  }, [])
+  return createPortal(
+    <div className="dotnames" aria-hidden="true" ref={clamp.ref} style={{ left: at.x, top: at.y, ...clamp.style }}>
+      {row.scopes.map((s) => (
+        <div className="dotname" key={s.id}><Dot color={s.color} /><span>{s.label}</span></div>
+      ))}
+      {row.marks.map((m) => (
+        <div className="dotname loose" key={m.id}><Dot color={m.color} /><span>{m.label}</span></div>
+      ))}
+      {row.scopes.length + row.marks.length === 0 && (
+        <div className="dotname loose"><Dot color={null} /><span>In no scope</span></div>
+      )}
+    </div>,
+    document.body,
   )
 }
