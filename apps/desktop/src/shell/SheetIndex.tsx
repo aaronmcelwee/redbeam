@@ -16,7 +16,7 @@ import { ChevronRight, Glyph, Search } from './icons.js'
 import { hasSheetActions, SheetMenu, type SheetActions } from './SheetMenu.js'
 import { BookmarkTree } from './BookmarkTree.js'
 import {
-  buildSheetIndex, filterSheets, sheetDots, type SheetIndexInput, type SheetRow,
+  buildSheetIndex, filterSheets, sheetDots, type SheetIndexInput, type SheetMark, type SheetRow,
 } from './sheets.js'
 import {
   clickSheet, describeSelection, EMPTY_SELECTION, rightClickSheet, selectedInOrder,
@@ -68,7 +68,7 @@ export function SheetIndex({
   const [selection, setSelection] = useState<SheetSelection>(EMPTY_SELECTION)
   const [menu, setMenu] = useState<{ x: number, y: number, pages: number[] } | null>(null)
   const groups = useMemo(() => buildSheetIndex(input), [
-    input.pageCount, input.shape, input.outline, input.labels, input.takeoffPages, input.pageScopes, input.named,
+    input.pageCount, input.shape, input.outline, input.labels, input.takeoffPages, input.pageScopes, input.pageMarks, input.named,
   ])
   const shown = useMemo(() => filterSheets(groups, query), [groups, query])
 
@@ -283,31 +283,37 @@ export function SheetIndex({
 }
 
 /**
- * What is drawn on a sheet, as dots in the scopes' own colours.
+ * What is drawn on a sheet, as dots: the scopes' colours, then the colours of
+ * every other markup on it (sheetMarks.ts).
  *
  * On the RIGHT of the row, beside the page number, because that is where the
  * eye lands after the number and the title — and because a dot on the left
  * used to be the only signal, in ink, saying "something is here" without
  * saying what. A ceiling plan carrying the metal panel scope and the baffle
- * scope now shows amber and green; a sheet with markups that belong to no
- * scope shows a hollow dot, so the takeoff is not invisible just because it
- * is unfiled.
+ * scope now shows amber and green, and one with a red rectangle shows red. A
+ * markup with no scope and no colour of its own shows a hollow dot, so it is
+ * not invisible just because it is unfiled.
  *
  * The count past the cap is decided in `sheets.ts`; the page number never
  * moves because this cell has a budget and the number has its own.
  */
 function SheetDots({ row }: { row: SheetRow }) {
-  if (!row.hasTakeoff) return null
-  const { shown, more } = sheetDots(row.scopes)
+  const dots: SheetMark[] = [...row.scopes, ...row.marks]
+  if (!row.hasTakeoff && dots.length === 0) return null
+  const { shown, more } = sheetDots(dots)
   const names = row.scopes.map((s) => s.label).join(', ')
-  const said = names === ''
-    ? 'Carries takeoff in no scope'
-    : `${row.scopes.length === 1 ? 'Scope' : 'Scopes'} on this sheet: ${names}`
+  const others = [...new Set(row.marks.flatMap((m) => m.label.split(', ')))].join(', ')
+  const said = [
+    names === '' ? '' : `${row.scopes.length === 1 ? 'Scope' : 'Scopes'} on this sheet: ${names}`,
+    others === '' ? '' : `Markups in no scope: ${others}`,
+  ].filter((s) => s !== '').join('. ') || 'Carries takeoff in no scope'
   return (
     <span className="sheetscopes" role="img" aria-label={said} title={said}>
       {shown.length === 0 && <span className="sheetdot unscoped" />}
       {shown.map((s) => (
-        <span key={s.id} className="sheetdot" style={{ background: s.color }} />
+        s.color === null
+          ? <span key={s.id} className="sheetdot unscoped" />
+          : <span key={s.id} className="sheetdot" style={{ background: s.color }} />
       ))}
       {more > 0 && <span className="sheetmore">+{more}</span>}
     </span>

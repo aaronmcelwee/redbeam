@@ -103,7 +103,7 @@ describe('buildSheetIndex — per-sheet outlines', () => {
     expect(groups).toHaveLength(1)
     expect(groups[0]!.label).toBeNull()
     expect(groups[0]!.rows[1]).toEqual({
-      page: 1, number: 'AE6-01-02', title: 'ARCHITECTURAL CEILING PLAN', hasTakeoff: false, scopes: [],
+      page: 1, number: 'AE6-01-02', title: 'ARCHITECTURAL CEILING PLAN', hasTakeoff: false, scopes: [], marks: [],
     })
   })
 
@@ -115,7 +115,7 @@ describe('buildSheetIndex — per-sheet outlines', () => {
       labels: [null, 'A-102', null],
     }))
     const rows = groups[0]!.rows
-    expect(rows[1]).toEqual({ page: 1, number: 'A-102', title: '', hasTakeoff: false, scopes: [] })
+    expect(rows[1]).toEqual({ page: 1, number: 'A-102', title: '', hasTakeoff: false, scopes: [], marks: [] })
   })
 
   it('splits a fallback label into number and title like a bookmark', () => {
@@ -210,6 +210,18 @@ describe('the scopes on a sheet', () => {
     }))
     expect(groups[0]!.rows[1]!.number).toBe('Page 2')
     expect(groups[0]!.rows[1]!.scopes).toEqual([amber])
+  })
+})
+
+describe('the other colours on a sheet', () => {
+  const red = { id: 'mark:#e5322d', label: 'Rectangle', color: '#e5322d' }
+
+  it('ride on the row without calling the sheet taken off', () => {
+    const rows = buildSheetIndex(base({
+      pageCount: 2, shape: 'none', pageMarks: new Map([[1, [red]]]),
+    }))[0]!.rows
+    expect(rows[0]!.marks).toEqual([])
+    expect(rows[1]).toMatchObject({ marks: [red], scopes: [], hasTakeoff: false })
   })
 })
 

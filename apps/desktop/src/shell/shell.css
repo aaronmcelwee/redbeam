@@ -566,10 +566,10 @@
 }
 
 /*
- * A scope's dot, in the scope's own colour — DATA colour, which standards/02
- * permits on the 8px identifier and nowhere else. The one dot that is not a
- * scope is the hollow one: takeoff that belongs to no scope, drawn in ink so
- * it is still a fact about the sheet and not a state.
+ * A dot in a scope's own colour, or in the colour of a markup that has no
+ * scope — DATA colour, which standards/02 permits on the 8px identifier and
+ * nowhere else. The hollow one is a markup with neither, drawn in ink so it
+ * is still a fact about the sheet and not a state.
  */
 .sheetdot {
   flex: none;
