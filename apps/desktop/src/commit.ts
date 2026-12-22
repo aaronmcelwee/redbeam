@@ -124,9 +124,7 @@ export function calculationFor(
     },
     warnings: result.blockers,
     resultSummary: { productType: result.productType, componentCount: result.runs.length },
-    quantities: [...rollup, ...result.quantities.map((q) => ({
-      itemKey: q.itemKey, label: q.label, quantity: q.quantity, unit: q.unit,
-    }))],
+    quantities: shownQuantities(rollup, result.quantities),
     components: componentsOf(result, source.documentId),
   }
 }
@@ -168,4 +166,28 @@ export function deltaBetween(
   // Only what MOVED. A list where nothing changed is best said in one line,
   // and a list of forty identical rows hides the one that is not.
   return [...byKey.values()].filter((d) => d.committed !== d.live)
+}
+
+/**
+ * A scope's rows as the panel shows them and a run stores them: the measured
+ * roll-up, then the pieces, each `itemKey` once.
+ *
+ * A hand-counted scope's bill lines ARE its roll-up (same keys, rounded), and
+ * a run holds one row per key, so the roll-up's row stands for both. Two
+ * different pieces whose names shorten to one key are both kept.
+ */
+export function shownQuantities(
+  rollup: readonly QuantityResultInput[],
+  pieces: readonly QuantityResultInput[],
+): QuantityResultInput[] {
+  const measured = new Set(rollup.map((q) => q.itemKey))
+  const taken = new Set<string>()
+  const out: QuantityResultInput[] = []
+  for (const q of [...rollup, ...pieces.filter((x) => !measured.has(x.itemKey))]) {
+    let itemKey = q.itemKey
+    for (let n = 2; taken.has(itemKey); n++) itemKey = `${q.itemKey}#${n}`
+    taken.add(itemKey)
+    out.push({ itemKey, label: q.label, quantity: q.quantity, unit: q.unit })
+  }
+  return out
 }

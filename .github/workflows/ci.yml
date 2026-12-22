@@ -34,7 +34,8 @@ jobs:
   # are kept on every run, pass or fail, to look at when the chrome changes.
   ui-sweep:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The sweep takes about 14 minutes; a slow mirror can add 7 to installing the browser.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

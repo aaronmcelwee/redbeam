@@ -2031,7 +2031,8 @@ const STEPS = [
    * create_scope with no product makes a plain custom assembly, not a baffle
    * (#144, #239); create_markups cutouts with a scopeId cut only that scope's
    * areas, so the same opening for two overlapping scopes lands once in each
-   * (#145, #238).
+   * (#145, #238). Their numbers then save by themselves with no "could not
+   * store" notice (every no-product area scope failed to, 0.3.177 to 0.3.182).
    */
   ['scoped-cutouts', async (page) => {
     const problems = []
@@ -2040,6 +2041,7 @@ const STEPS = [
     await page.waitForTimeout(1500)
     const act = (name, params) => page.evaluate(([a, b]) => window.__sweepAgent(null, 'invoke_ui_action', { action: a, ...b }), [name, params ?? {}])
     await act('go_to_page', { page: 0 })
+    await act('set_page_scale', { presetId: 'arch-1-8', pages: [0] })
     const a = await act('create_scope', { label: 'CUT-A', scopeType: 'area' })
     const b = await act('create_scope', { label: 'CUT-B', scopeType: 'area' })
     if (typeof a.scopeId !== 'string' || typeof b.scopeId !== 'string') return [`scoped-cutouts: could not add scopes: ${JSON.stringify(a).slice(0, 160)}`]
@@ -2057,6 +2059,8 @@ const STEPS = [
       const rows = (r.results ?? r.markups ?? []).filter((x) => x.kind === 'cutout')
       if (rows.length !== 2 || rows.some((x) => (x.cut ?? []).length !== 1)) problems.push(`scoped-cutouts: each cutout should cut one area: ${JSON.stringify(rows).slice(0, 240)}`)
     }
+    const failed = await page.locator('.statustoast', { hasText: 'could not' }).first().waitFor({ timeout: 4000 }).then(() => true, () => false)
+    if (failed) problems.push(`scoped-cutouts: saving the scopes' quantities failed: ${await page.locator('.statustoast').first().innerText().catch(() => '')}`)
     for (const sc of [a, b]) {
       const ms = (await act('list_markups', { scopeId: sc.scopeId })).markups ?? []
       for (const m of ms) await act('delete_markup', { id: m.id ?? m.markupId })
