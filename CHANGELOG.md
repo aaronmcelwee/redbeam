@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.183 — 2026-12-22
+
+### Sheet list
+
+- **Point at a sheet's dots to see what they are.** The dots open out into a small list with each one's scope beside it, including the ones behind a "+2". Markups in no scope say what they are, such as Rectangle or Cloud. It closes when the pointer leaves.
+
 ## 0.3.182 — 2026-12-22
 
 ### Sheet list
