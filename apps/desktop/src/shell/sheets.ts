@@ -37,6 +37,15 @@ export interface SheetScope {
   color: string
 }
 
+/** A colour drawn on a sheet by markups in no scope (sheetMarks.ts). */
+export interface SheetMark {
+  id: string
+  /** What carries the colour: "Rectangle, Highlight". */
+  label: string
+  /** The colour the markup is drawn in, or null when it has none: a hollow dot. */
+  color: string | null
+}
+
 export interface SheetRow {
   /** 0-based page index. */
   page: number
@@ -54,6 +63,12 @@ export interface SheetRow {
    * something here" without being able to say what colour it is.
    */
   scopes: SheetScope[]
+  /**
+   * The colours of markups on this sheet that belong to no scope. Apart from
+   * `hasTakeoff` on purpose: a rectangle earns the row a dot, not a count as
+   * taken off or a "no scale" badge.
+   */
+  marks: SheetMark[]
 }
 
 export interface SheetGroup {
@@ -79,6 +94,8 @@ export interface SheetIndexInput {
    * disagree about whether a sheet has anything on it.
    */
   pageScopes?: ReadonlyMap<number, ReadonlyArray<SheetScope>>
+  /** The colours drawn on each page by markups in no scope, keyed by page index. */
+  pageMarks?: ReadonlyMap<number, ReadonlyArray<SheetMark>>
   /**
    * Names read from the estimator's own title-block boxes (titleBlock.ts),
    * by page. They beat the outline, the page labels and the automatic
@@ -128,10 +145,14 @@ function walk(nodes: SheetOutlineNode[], visit: (n: SheetOutlineNode, depth: num
   }
 }
 
-/** What a page carries: the takeoff flag and the scopes behind it, reconciled. */
-function markingsOf(page: number, input: SheetIndexInput): Pick<SheetRow, 'hasTakeoff' | 'scopes'> {
+/** What a page carries: the takeoff flag and the scopes behind it, reconciled, and the other colours on it. */
+function markingsOf(page: number, input: SheetIndexInput): Pick<SheetRow, 'hasTakeoff' | 'scopes' | 'marks'> {
   const scopes = [...(input.pageScopes?.get(page) ?? [])]
-  return { hasTakeoff: input.takeoffPages.has(page) || scopes.length > 0, scopes }
+  return {
+    hasTakeoff: input.takeoffPages.has(page) || scopes.length > 0,
+    scopes,
+    marks: [...(input.pageMarks?.get(page) ?? [])],
+  }
 }
 
 /** The estimator's title-block reading for this page, as a row, when there is one. */
@@ -269,22 +290,23 @@ function firstPage(node: SheetOutlineNode): number | null {
   return best
 }
 
-/** Scope dots a sheet row draws before it counts the rest. */
+/** Dots a sheet row draws before it counts the rest. */
 export const SHEET_DOT_CAP = 5
 
 /**
- * Which scope dots a row draws, and how many it says instead.
+ * Which dots a row draws, and how many it says instead. Scopes come first, so
+ * a row past the cap gives up its other colours before a scope.
  *
  * A row is one line and the page number on its right edge must not move, so
- * the dots have a budget. Up to the cap every scope gets its dot. Past it the
+ * the dots have a budget. Up to the cap every one is drawn. Past it the
  * row shows one FEWER than the cap plus a count — so a row over the cap is
  * never wider than a row at it, and the count is never "+1", which would be a
  * count spending more room than the dot it replaces.
  */
-export function sheetDots(scopes: ReadonlyArray<SheetScope>): { shown: SheetScope[]; more: number } {
-  if (scopes.length <= SHEET_DOT_CAP) return { shown: [...scopes], more: 0 }
-  const shown = scopes.slice(0, SHEET_DOT_CAP - 1)
-  return { shown, more: scopes.length - shown.length }
+export function sheetDots<T extends SheetMark>(dots: ReadonlyArray<T>): { shown: T[]; more: number } {
+  if (dots.length <= SHEET_DOT_CAP) return { shown: [...dots], more: 0 }
+  const shown = dots.slice(0, SHEET_DOT_CAP - 1)
+  return { shown, more: dots.length - shown.length }
 }
 
 /** Case-insensitive match against the sheet code and the sheet name. */

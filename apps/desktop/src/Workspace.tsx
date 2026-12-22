@@ -93,6 +93,7 @@ import {
 import { useClampedPopover } from './shell/popover.js'
 import { pageStepForKey, steppedPage, toolForKey } from './shell/sheetKeys.js'
 import type { SheetScope } from './shell/sheets.js'
+import { sheetMarks } from './shell/sheetMarks.js'
 import { StatusToast } from './shell/StatusToast.js'
 import { PerfReadout } from './shell/PerfReadout.js'
 import { buildSheetIndex, isOrdinalLabel, mergeSheetLabels, sheetFromText, sheetNamesSettled } from './shell/sheets.js'
@@ -948,6 +949,8 @@ export default function Workspace({
    * scope's markups grouped by sheet — neither can be answered from one page.
    */
   const [docMarkups, setDocMarkups] = useState<Markup[]>([])
+  /** The same, with the pending and held ones the totals leave out: what the sheet list's dots show. */
+  const [docDrawn, setDocDrawn] = useState<Markup[]>([])
   /** Latest value, for write paths. See the note on `pageIndexRef`. */
   const docMarkupsRef = useRef<Markup[]>([])
   /**
@@ -2091,6 +2094,7 @@ export default function Workspace({
     // The cuts in this sheet's areas, as cutouts to select (cutouts.ts).
     setMarkups(withCutouts(shown.filter((m) => m.documentId === docId && m.pageId === pageId)))
     setDocMarkups(doc)
+    setDocDrawn(shown.filter((m) => m.documentId === docId))
     setDocCalibrations(new Map([...cals].map(([id, c]) => [id, c.feetPerPdfPoint])))
     setProjectMarkups(all)
     setProjectCalibrations(allCals)
@@ -11894,7 +11898,7 @@ export default function Workspace({
   const pageScopes = useMemo(() => {
     const out = new Map<number, SheetScope[]>()
     for (const s of scopes) {
-      for (const m of docMarkups) {
+      for (const m of docDrawn) {
         if (m.scopeId !== s.id) continue
         const i = pageIndexOf(m.pageId)
         if (i === null) continue
@@ -11904,7 +11908,12 @@ export default function Workspace({
       }
     }
     return out
-  }, [docMarkups, scopes])
+  }, [docDrawn, scopes])
+
+  /** The colours of every other markup on each sheet: notes, highlights, Bluebeam's own. */
+  const pageMarks = useMemo(
+    () => sheetMarks(docDrawn, new Set(scopes.map((s) => s.id)), pageIndexOf),
+    [docDrawn, scopes])
 
   const sheetGroups = useMemo(() => buildSheetIndex({
     pageCount,
@@ -14922,6 +14931,7 @@ export default function Workspace({
               labels={docIndex.labels.some((l) => l !== null) ? docIndex.labels : derivedLabels}
               takeoffPages={takeoffPages}
               pageScopes={pageScopes}
+              pageMarks={pageMarks}
               current={pageIndex}
               onGoToPage={goToPage}
               onSetScale={(pages) => setScaleTarget(pages)}

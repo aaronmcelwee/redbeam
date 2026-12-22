@@ -1754,6 +1754,9 @@ const STEPS = [
     if (list.length !== 2) return [`held-markup: ${list.length} held markup(s) on the sheet, expected the cloud and the text box`]
     const cloud = list.find((m) => m.nm === 'SWEEPCLOUD000001')
     if (cloud === undefined) return ['held-markup: the Bluebeam cloud was not held']
+    // A Bluebeam markup gives its sheet's row a dot in its own colour.
+    const rowDots = await page.locator('.sheetrow').first().locator('.sheetdot:not(.unscoped)').count()
+    if (rowDots === 0) problems.push('held-markup: the sheet list shows no dot for the Bluebeam markups on the sheet')
     const toScreen = async (p) => {
       const vp = await page.locator('.viewport').boundingBox()
       const v = await page.evaluate(() => ({ ...window.__redbeam.view(), w: window.__redbeam.page.width, h: window.__redbeam.page.height }))
@@ -2103,7 +2106,14 @@ const STEPS = [
         return n
       }, shot.dataUrl)
       if (red < 200) problems.push(`agent-notes: a close-up of page 1 left out the red note on it (${red} red pixels): ${JSON.stringify(shot).slice(0, 120)}`)
+      // The sheet list shows the note's colour on its row, and drops it with the note.
+      const dots = () => page.locator('.sheetrow').nth(1).locator('.sheetdot').evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor))
+      const withNote = await dots()
+      if (!withNote.includes('rgb(255, 0, 0)')) problems.push(`agent-notes: the sheet list shows no red dot for a red rectangle: ${JSON.stringify(withNote)}`)
       await act('delete_markup', { id: boxNote.id })
+      await page.waitForTimeout(200)
+      const without = await dots()
+      if (without.includes('rgb(255, 0, 0)')) problems.push('agent-notes: the red dot stayed in the sheet list after its rectangle was deleted')
     }
     await act('go_to_page', { page: 0 })
     await act('set_page_scale', { presetId: 'arch-1-8', pages: [0] })

@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.182 — 2026-12-22
+
+### Sheet list
+
+- **Every markup on a sheet shows its colour in the sheet list.** The coloured dots beside a sheet's page number showed only the scopes on it. Rectangles, clouds, text boxes, arrows, pen strokes, dimensions, and highlights, rectangles and other markups made in Bluebeam now add a dot in their own colour. Each colour gets one dot, scopes come first, and pointing at the dots says what they are. A highlight in no scope has no colour of its own and shows a hollow dot. Links between sheets get no dot. A sheet with only these markups is still not counted as having takeoff.
+
 ## 0.3.181 — 2026-12-21
 
 ### Quantities

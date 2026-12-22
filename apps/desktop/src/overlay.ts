@@ -12,7 +12,7 @@ export const LINK_COLOR = '#1a73e8'
  * one waiting on somebody's yes.
  */
 /** The colour an imported markup carried in its own app, when it carried one. */
-function importedColour(m: Markup): string | undefined {
+export function importedColour(m: Markup): string | undefined {
   const c = (m as Markup & { content?: { adopted?: unknown, color?: unknown } }).content
   return c?.adopted !== undefined && typeof c.color === 'string' && /^#[0-9a-f]{6}$/i.test(c.color) ? c.color : undefined
 }
