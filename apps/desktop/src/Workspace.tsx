@@ -135,7 +135,7 @@ import { boundsOfRings, frameBox, historyStepForButton, historyStepForKey, ViewH
 import { wordsAsText, wordsInBox, type PickedWord } from './textSelect.js'
 import { openWebLink } from './tauri/openWith.js'
 import { readSession, writeSession } from './session.js'
-import { calculationFor, deltaBetween, type QuantityDelta } from './commit.js'
+import { calculationFor, deltaBetween, shownQuantities, type QuantityDelta } from './commit.js'
 import { projectCommands } from './palette/projects.js'
 import { copyBillTsv, saveReportFile } from './bom/exports.js'
 import { ScalePicker } from './scale/ScalePicker.js'
@@ -12412,10 +12412,7 @@ export default function Workspace({
   const liveQuantitiesOf = useCallback((scopeId: string): QuantityResultInput[] => {
     const rows = quantitiesRef.current.find((q) => q.scope.id === scopeId)?.rows ?? []
     const parts = piecesRef.current.find((p) => p.scope.id === scopeId)?.result.quantities ?? []
-    return [
-      ...rows.map((r) => ({ itemKey: r.itemKey, label: r.label, quantity: r.quantity, unit: r.unit })),
-      ...parts.map((q) => ({ itemKey: q.itemKey, label: q.label, quantity: q.quantity, unit: q.unit })),
-    ]
+    return shownQuantities(rows, parts)
   }, [])
 
   /**
@@ -12442,7 +12439,6 @@ export default function Workspace({
     const live = liveQuantitiesOf(scopeId)
     if (prev !== null && deltaBetween(prev.quantities, live).length === 0) return 'unchanged'
     const rollup = (quantitiesRef.current.find((q) => q.scope.id === scopeId)?.rows ?? [])
-      .map((r) => ({ itemKey: r.itemKey, label: r.label, quantity: r.quantity, unit: r.unit }))
     const replaces = prev !== null && (prev.run.acceptedAt ?? '') >= startOfToday() ? prev.run.id : null
     await recordFrozenCalculation(db, calculationFor(sc, pieces.result, rollup, {
       documentId: docIdRef.current,
@@ -12476,8 +12472,10 @@ export default function Workspace({
             if (await saveScopeRun(sc.id) === 'saved') saved++
           } catch (err) {
             // Say so: a save that silently fails on a bid is the worst case.
+            // Only the stored numbers failed: the scope and its markups are
+            // saved on their own, and the next change or open tries again.
             const why = err instanceof Error ? err.message : String(err)
-            setStatus(`could not save ${sc.label}: ${why}`)
+            setStatus(`could not store quantities for ${sc.label}, its markups are not affected: ${why}`)
           }
         }
         if (saved > 0) {
@@ -12542,10 +12540,7 @@ export default function Workspace({
     if (hit === undefined) return undefined
     const rows = quantities.find((q) => q.scope.id === scopeId)?.rows ?? []
     const parts = pieces.find((p) => p.scope.id === scopeId)?.result.quantities ?? []
-    const live = [
-      ...rows.map((r) => ({ itemKey: r.itemKey, label: r.label, quantity: r.quantity, unit: r.unit })),
-      ...parts,
-    ]
+    const live = shownQuantities(rows, parts)
     return {
       at: hit.latest.run.acceptedAt,
       since: hit.baseline?.run.acceptedAt ?? null,
