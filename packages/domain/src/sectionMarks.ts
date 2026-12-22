@@ -311,7 +311,7 @@ export function sectionMarks(words: readonly SheetWord[], ink: Ink, scope: AreaR
 /* ---------- details on their own sheets (details.py) ---------- */
 
 const SCALE = /^(SCALE:?|\d+(\/\d+)?"|=|1'-0"|NTS|N\.T\.S\.?)$/i
-const OURS = ['METAL PANEL', 'PERFORATED PANEL', 'PERF PANEL', 'MICRO PERF', 'PANEL CEILING', 'SPECIALTY CEILING', 'LINEAR METAL', '09 54', '095400', '09 51 33', '095133', 'PANEL:FORM', 'PANEL: FORM']
+const OURS = ['METAL PANEL', 'PERFORATED PANEL', 'PERF PANEL', 'MICRO PERF', 'PANEL CEILING', 'SPECIALTY CEILING', 'LINEAR METAL', 'PLANK CEILING', '09 54', '095400', '09 51 33', '095133', 'PANEL:FORM', 'PANEL: FORM', 'LINE:FORM', 'LINE: FORM', 'AERO:FORM', 'AERO: FORM']
 const SECTION = /\b(BUILDING|WALL|STAIR|LONGITUDINAL|CROSS)\s+SECTION/i
 const ELEVATION = /\bELEVATION/i
 const WALL = /\b(WALL|PARTITION|GYP|MULLION|GLAZING|CURTAIN)\b/i
@@ -335,19 +335,27 @@ export function detailTitles(words: readonly SheetWord[]): DetailTitle[] {
     if (!DETAIL_NUMBER.test(n.text) || h < 1.8 * med) continue
     const right = words.filter((w) => w !== n && 0 <= w.x0 - n.x1 && w.x0 - n.x1 < 40 * h && n.y0 - 0.6 * h < (w.y0 + w.y1) / 2 && (w.y0 + w.y1) / 2 < n.y1 + 0.6 * h)
     if (!right.length) continue
-    const first = right.reduce((a, b) => (b.x0 < a.x0 ? b : a))
-    if (first.x0 - n.x1 > 3 * h || hOf(first) < 1.15 * med || (DETAIL_NUMBER.test(first.text) && hOf(first) > 1.5 * h * 0.8)) continue
-    const th = hOf(first)
-    const line = right.filter((w) => Math.abs(hOf(w) - th) < 0.15 * th && Math.abs(w.y0 - first.y0) < 0.5 * th).sort((a, b) => a.x0 - b.x0)
-    const ws: string[] = []
-    let x = first.x0
-    for (const w of line) {
-      if (w.x0 - x > 4 * th || SCALE.test(w.text) || (DETAIL_NUMBER.test(w.text) && hOf(w) > 1.3 * th)) break
-      if (nums.some((m) => m !== n && x - 0.5 * th <= m.x0 && m.x0 <= w.x0 && m.y0 < w.y1 && w.y0 < m.y1)) break
-      ws.push(w.text); x = w.x1
+    // The title starts at a word within reach of the number. The leftmost is tried first, the upper of two that line up:
+    // a number centred on its title and scale lines has "SCALE:" starting level with the title, or a hair to its left.
+    const reach = right.filter((w) => w.x0 - n.x1 <= 3 * h)
+    const left = Math.min(...reach.map((w) => w.x0))
+    const starts = reach.sort((a, b) => Number(a.x0 - left > 0.5 * h) - Number(b.x0 - left > 0.5 * h) || a.y0 - b.y0 || a.x0 - b.x0)
+    let first: SheetWord | null = null, ws: string[] = [], th = 0, x = 0
+    for (const f of starts) {
+      th = hOf(f)
+      if (th < 1.15 * med || th > 0.9 * h || SCALE.test(f.text) || (DETAIL_NUMBER.test(f.text) && th > 1.5 * h * 0.8)) continue
+      const line = right.filter((w) => w.x0 >= f.x0 && Math.abs(hOf(w) - th) < 0.15 * th && Math.abs(w.y0 - f.y0) < 0.5 * th).sort((a, b) => a.x0 - b.x0)
+      ws = []; x = f.x0
+      for (const w of line) {
+        if (w.x0 - x > 4 * th || SCALE.test(w.text) || (DETAIL_NUMBER.test(w.text) && hOf(w) > 1.3 * th)) break
+        if (nums.some((m) => m !== n && x - 0.5 * th <= m.x0 && m.x0 <= w.x0 && m.y0 < w.y1 && w.y0 < m.y1)) break
+        ws.push(w.text); x = w.x1
+      }
+      if (ws.filter((w) => w.replace(/[^A-Za-z]/g, '').length >= 3).length >= 2) { first = f; break }
     }
-    if (ws.filter((w) => w.replace(/[^A-Za-z]/g, '').length >= 3).length < 2 || th > 0.9 * h) continue
-    const nxt = words.filter((w) => Math.abs(hOf(w) - th) < 0.15 * th && 0 < w.y0 - first.y1 && w.y0 - first.y1 < 0.6 * th && first.x0 - th < w.x0 && w.x0 < x && !SCALE.test(w.text)).sort((a, b) => a.x0 - b.x0)
+    if (first === null) continue
+    const from = first
+    const nxt = words.filter((w) => Math.abs(hOf(w) - th) < 0.15 * th && 0 < w.y0 - from.y1 && w.y0 - from.y1 < 0.6 * th && from.x0 - th < w.x0 && w.x0 < x && !SCALE.test(w.text)).sort((a, b) => a.x0 - b.x0)
     const title = [...ws, ...nxt.map((w) => w.text)].join(' ').replace(/^[\s-]+|[\s-]+$/g, '')
     const sc = [...words].sort((a, b) => a.x0 - b.x0).filter((w) => n.x1 < w.x0 && w.x0 < x + 2 * th && 0 < w.y0 - n.y0 && w.y0 - n.y0 < 2.5 * h && SCALE.test(w.text)).map((w) => w.text)
     out.push({ number: n.text, title, scale: sc.join(' ') || null, at: [r1(n.x0), r1(n.y0), r1(n.x1), r1(n.y1)], h: r1(h), right: x })

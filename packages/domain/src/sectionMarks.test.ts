@@ -48,6 +48,29 @@ describe('section marks and their details', () => {
         .toEqual({ found: want.found, why: want.why, title: want.title, kind: want.kind, condition: want.condition, mentions: want.mentions, ours: want.ours, drawn_for: want.drawn_for, box: want.box })
     }
   })
+  it('finds a detail whose scale line starts a hair left of its title, each in its own cell', () => {
+    // Glyph boxes: the S of SCALE: sits left of the F of FORM, and the number is centred on the two lines.
+    const dw: SheetWord[] = []
+    const put = (text: string, x: number, y: number, h: number) => {
+      for (const t of text.split(' ')) { const w = t.length * h * 0.6; dw.push({ text: t, x0: x, y0: y, x1: x + w, y1: y + h }); x += w + h * 0.4 }
+    }
+    for (let i = 0; i < 6; i++) {
+      const x = 100 + (i % 3) * 950, y = 700 + Math.floor(i / 3) * 700
+      put('FORM LINEAR PLANK CEILING', x + 45, y, 11)
+      if (i === 4) { put('DETAIL AT CURTAIN WALL', x + 45, y + 15, 11); put('1 1/2" = 1\'-0"', x + 44, y + 30, 8) }
+      else put('SCALE: 3" = 1\'-0"', x + 44.5, y + 15, 8)
+      put(`0${i + 1}`, x, y + 4, 18)
+      for (let k = 0; k < 12; k++) put('CLIP BY OTHERS', x + 100, y - 400 + k * 20, 7)
+    }
+    const size = { width: 3024, height: 2160 }
+    const got = ['1', '2', '3', '4', '5', '6'].map((n) => readDetail(`A8.110/${n}`, n, 'A8.110', 1, dw, size))
+    expect(got.map((d) => d.title)).toEqual(got.map((_, i) => (i === 4 ? 'FORM LINEAR PLANK CEILING DETAIL AT CURTAIN WALL' : 'FORM LINEAR PLANK CEILING')))
+    for (const d of got) {
+      expect(d.ours).toBe(true)
+      expect(d.box![2] - d.box![0]).toBeLessThan(1000)
+    }
+    expect(got[5]!.box![1]).toBeGreaterThan(700)   // the lower row stops at the title above it
+  })
   it('guesses wall or open from the title', () => {
     expect(detailCondition('PANEL TO GYP WALL')).toBe('wall')
     expect(detailCondition('FLOATING PANEL END')).toBe('open')

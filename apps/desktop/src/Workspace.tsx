@@ -7522,7 +7522,12 @@ export default function Workspace({
         areas = near.length > 0 ? [near[0]!.m] : []
       }
     }
-    if (areas.length === 0) return { error: `no area of ${sc.label} ${pt !== null ? 'at that point' : 'on this sheet'}; give markupId, or a point inside one` }
+    if (areas.length === 0) {
+      const pages = [...new Set(docMarkupsRef.current.filter((m) => m.kind === 'area' && m.scopeId === sc.id && m.pageId !== here).map((m) => pageIndexOf(m.pageId)))]
+        .filter((p): p is number => p !== null).sort((a, b) => a - b)
+      const elsewhere = pages.length ? `; it has areas on page${pages.length > 1 ? 's' : ''} ${pages.join(', ')}, one page per call` : ''
+      return { error: `no area of ${sc.label} ${pt !== null ? 'at that point' : 'on this sheet'}${elsewhere}; give markupId, or a point inside one` }
+    }
     return { scope: sc, areas }
   }
   /** Pages for a read: page, pages or fromPage..toPage, else the sheet showing. */

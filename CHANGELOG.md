@@ -4,6 +4,14 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.185 — 2026-12-22
+
+### Agents
+
+- **Details are found on their own sheets.** `redbeam_edge_details` answered "no detail … title" for many details that are plainly on the sheet. When the "SCALE:" line under a title starts a hair further left than the title, which letters such as F, L and P cause, it was read as the title and the detail was dropped. The details that were found then took in the space of the missing ones, so their boxes ran across the sheet. Each is now found with its own box.
+- **Plank ceilings, LINE:Form and AERO:Form count as ours** when a detail names them, as metal panels and PANEL:Form already did.
+- **Asking for a scope's areas on the wrong sheet says where they are.** The answer names the pages that hold the scope's areas.
+
 ## 0.3.184 — 2026-12-22
 
 ### Sheet list
