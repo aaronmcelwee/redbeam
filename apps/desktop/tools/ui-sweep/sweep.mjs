@@ -2246,6 +2246,8 @@ async function pass(browser, theme, backdrop) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: theme, deviceScaleFactor: Number(process.env.SWEEP_DSF ?? 1) })
   // A control that is there clicks at once; waiting 30 s for one that is not only hides the failure.
   page.setDefaultTimeout(5000)
+  // A page load is not a control: the first one waits for a cold vite to compile the whole app.
+  page.setDefaultNavigationTimeout(60000)
   const errors = []
   page.on('pageerror', (e) => errors.push(String(e).split('\n')[0]))
   await page.addInitScript({ path: join(here, 'tauri-mock.js') })
