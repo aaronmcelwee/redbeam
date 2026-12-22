@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.183 — 2026-12-22
+
+### Saving
+
+- **Quantities of a scope with no product are stored again.** A scope with only a type (area, linear or count) and no product showed "could not save …: UNIQUE constraint failed: quantity_results…", and its numbers were not stored with the takeoff. The scope and its markups were saved, and the numbers on screen were right. Since 0.3.177 these scopes report their area, perimeter, length or count twice, once as the measurement and once as the bill line, and both were being stored under one name. Each is now stored once. Nothing needs redoing: open the drawing and the missing quantities store themselves.
+- **The message says what failed.** If quantities ever can't be stored, it now reads "could not store quantities for …, its markups are not affected" instead of suggesting the scope was lost.
+
 ## 0.3.182 — 2026-12-22
 
 ### Sheet list
