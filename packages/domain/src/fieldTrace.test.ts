@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { angleGap, dilateXY, erodeXY, fitRingToLines, traceField } from './fieldTrace.js'
+import { angleGap, dilateXY, erodeXY, fitRingToLines, holdsCircle, traceField } from './fieldTrace.js'
 import { pointInPolygon, regionArea, type Point, type Polygon } from './geometry.js'
 
 /*
@@ -286,6 +286,84 @@ describe('traceField on a crosshatch at 45 degrees to its field (#247, #279)', (
     const { area } = trace(0, 3, 'bevel')
     expect(area).toBeLessThan(W * H - 0.5 * 25)
     expect(area).toBeGreaterThan(0.99 * (W * H - 25))
+  })
+})
+
+describe('traceField on small hatched islands (#276)', () => {
+  // Ten islands of about 1020 x 1830 mm at 1:100 on a plan turned 10 degrees,
+  // crosshatched, 10 or 20 points apart.
+  const W = 28.9, H = 51.9
+  const islands = (spacing: number, apart: number, hatchDeg: number) => {
+    const a = (10 * Math.PI) / 180
+    const segs: number[] = []
+    let seed: Point = { x: 0, y: 0 }
+    for (let k = 0; k < 10; k++) {
+      const at = (x: number, y: number): Point => {
+        const u = (k % 5) * (W + apart) + x, v = Math.floor(k / 5) * (H + apart) + y
+        return { x: 400 + u * Math.cos(a) - v * Math.sin(a), y: 300 + u * Math.sin(a) + v * Math.cos(a) }
+      }
+      const ring = [at(0, 0), at(W, 0), at(W, H), at(0, H)]
+      segs.push(...hatch(ring, { spacing, angle: hatchDeg + 10, gap: 0 }), ...hatch(ring, { spacing, angle: hatchDeg + 100, gap: 0 }))
+      ring.forEach((p, i) => { const q = ring[(i + 1) % 4]!; segs.push(p.x, p.y, q.x, q.y) })
+      if (k === 0) seed = at(W / 2, H / 2)
+    }
+    return { segments: norm(segs), page: PAGE, seed: { x: seed.x / PAGE.width, y: seed.y / PAGE.height }, frame: { x0: 0.3, y0: 0.3, x1: 0.7, y1: 0.75 } }
+  }
+  const options = { cellPoints: 0.75, minWidthPoints: 10.8, fitEdges: true, all: true }
+
+  it('gives one field per island, not one outline round them all', () => {
+    for (const apart of [10, 20]) {
+      const r = traceField({ ...islands(3, apart, 45), options })
+      if (!r.ok) throw new Error(r.message)
+      expect(r.fields, `${apart}`).toHaveLength(10)
+      for (const f of r.fields) expect(Math.abs(f.areaPoints2 / (W * H) - 1), `${apart}`).toBeLessThan(0.01)
+      expect(r.diagnostics.strokeGapPoints).toBeLessThan(5)
+    }
+  })
+
+  it('finds every island with a bridge gap given', () => {
+    const r = traceField({ ...islands(5, 20, 45), options: { ...options, bridgePoints: 5.2 } })
+    if (!r.ok) throw new Error(r.message)
+    expect(r.fields).toHaveLength(10)
+  })
+
+  it('still joins the cassettes of one ceiling from a point near its edge', () => {
+    // Six strokes 4 points apart, then 6 blank: one field, however near the edge the point is.
+    const field: Polygon = [{ x: 200, y: 200 }, { x: 440, y: 200 }, { x: 440, y: 360 }, { x: 200, y: 360 }]
+    const segs: number[] = []
+    for (let x = 200; x < 440; x += 26) for (let k = 0; k < 6; k++) if (x + 4 * k <= 440) segs.push(x + 4 * k, 200, x + 4 * k, 360)
+    for (const seed of [{ x: 320, y: 280 }, { x: 331, y: 214 }, { x: 212, y: 212 }]) {
+      const r = traceField({ segments: norm(segs), page: PAGE, seed: { x: seed.x / PAGE.width, y: seed.y / PAGE.height }, frame: { x0: 0, y0: 0, x1: 1, y1: 1 }, options })
+      if (!r.ok) throw new Error(r.message)
+      expect(r.fields[0]!.areaPoints2, `${seed.x},${seed.y}`).toBeGreaterThan(0.95 * regionArea([field]))
+    }
+  })
+})
+
+describe('holdsCircle', () => {
+  it('matches the cell-by-cell meaning on random blobs', () => {
+    let seed = 11
+    const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
+    const w = 23, h = 19
+    let yes = 0, no = 0
+    for (let k = 0; k < 60; k++) {
+      const src = Uint8Array.from({ length: w * h }, () => (rnd() < 0.985 ? 1 : 0))
+      for (const r of [0, 1, 3, 5, 7]) {
+        let naive = false
+        for (let y = 0; y < h && !naive; y++) for (let x = 0; x < w && !naive; x++) {
+          let all = true
+          for (let dy = -r; dy <= r && all; dy++) for (let dx = -r; dx <= r && all; dx++) {
+            if (dx * dx + dy * dy > r * r) continue
+            if (x + dx < 0 || y + dy < 0 || x + dx >= w || y + dy >= h || !src[(y + dy) * w + x + dx]) all = false
+          }
+          naive = all
+        }
+        expect(holdsCircle(src, w, h, r), `${k} r${r}`).toBe(naive)
+        if (naive) yes++; else no++
+      }
+    }
+    expect(yes).toBeGreaterThan(20)
+    expect(no).toBeGreaterThan(20)
   })
 })
 

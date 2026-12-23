@@ -245,6 +245,38 @@ export function erodeXY(src: Uint8Array, w: number, h: number, rx: number, ry: n
 const closeXY = (src: Uint8Array, w: number, h: number, rx: number, ry: number) => erodeXY(dilateXY(src, w, h, rx, ry), w, h, rx, ry)
 const openXY = (src: Uint8Array, w: number, h: number, rx: number, ry: number) => dilateXY(erodeXY(src, w, h, rx, ry), w, h, rx, ry)
 
+/**
+ * Whether a circle of `r` cells fits inside the set cells. Unlike a square
+ * erosion it answers the same however the shape is turned: a room hatched at
+ * 45 degrees to its walls is as wide as one hatched along them (#276).
+ * Every cell within `r` of the circle's middle must be set; outside the grid
+ * is unset. Distances are exact (down each column first, then
+ * along the row, no further than `r`).
+ */
+export function holdsCircle(src: Uint8Array, w: number, h: number, r: number): boolean {
+  const down = new Int32Array(w * h)
+  const cap = r + 1
+  for (let x = 0; x < w; x++) {
+    let d = 0
+    for (let y = 0; y < h; y++) { d = src[y * w + x] ? Math.min(cap, d + 1) : 0; down[y * w + x] = d }
+    d = 0
+    for (let y = h - 1; y >= 0; y--) { d = src[y * w + x] ? Math.min(cap, d + 1) : 0; if (d < down[y * w + x]!) down[y * w + x] = d }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = r; x < w - r; x++) {
+      if (down[y * w + x]! < cap) continue
+      let fits = true
+      for (let k = 1; k <= r && fits; k++) {
+        const dl = down[y * w + x - k]!, dr = down[y * w + x + k]!
+        const d = dl < dr ? dl : dr
+        if (d * d + k * k <= r * r) fits = false
+      }
+      if (fits) return true
+    }
+  }
+  return false
+}
+
 /** 4-connected labels of set cells. Returns labels (0 = unset) and each label's cell count. */
 export function labelCells(mask: Uint8Array, w: number, h: number): { labels: Int32Array; sizes: number[] } {
   const labels = new Int32Array(w * h)
@@ -732,6 +764,9 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
   const win = { x0: Math.max(box.x0, sx - half), y0: Math.max(box.y0, sy - half), x1: Math.min(box.x1, sx + half), y1: Math.min(box.y1, sy + half) }
   /** Per close radius: the share of the window made solid, and whether the point itself is. */
   const seedCovered = new Map<number, boolean[]>()
+  /** Per close radius: the share made solid of the 20 points just around the point. */
+  const seedLocal = new Map<number, number[]>()
+  const near = { x0: Math.max(box.x0, sx - 10), y0: Math.max(box.y0, sy - 10), x1: Math.min(box.x1, sx + 10), y1: Math.min(box.y1, sy + 10) }
   const fillCurve = (a0: number): number[] => {
     const g = patternGrid(a0, win, c)
     const { mask, count } = drawFamily(g, a0, win)
@@ -739,14 +774,19 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
     const inside = boxCells(g, win)
     let cells = 0
     for (let i = 0; i < inside.length; i++) cells += inside[i]!
+    const close = boxCells(g, near)
+    let closeCells = 0
+    for (let i = 0; i < close.length; i++) closeCells += close[i]!
+    const local: number[] = []
     const out: number[] = []
     const covered: boolean[] = []
     const gx = Math.floor(gridX(g, sx, sy)), gy = Math.floor(gridY(g, sx, sy))
     for (let r = 1; r <= Math.max(2, Math.ceil(12 / c)); r++) {
       const closed = closeXY(mask, g.w, g.h, 2 * r, r)
-      let s = 0
-      for (let i = 0; i < closed.length; i++) s += closed[i]! & inside[i]!
+      let s = 0, sNear = 0
+      for (let i = 0; i < closed.length; i++) { s += closed[i]! & inside[i]!; sNear += closed[i]! & close[i]! }
       out.push(cells > 0 ? s / cells : 0)
+      local.push(closeCells > 0 ? sNear / closeCells : 0)
       // The point and the cells just around it: a tag or a symbol at the point is not a miss.
       let hit = false
       for (let dy = -r; dy <= r && !hit; dy++) {
@@ -758,11 +798,47 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
       covered.push(hit)
     }
     seedCovered.set(a0, covered)
+    seedLocal.set(a0, local)
     return out
   }
-  const gapOf = (fills: number[]): number => {
+  const gapOf = (fills: number[], a0: number | null): number => {
     const top = fills.length > 0 ? Math.max(...fills) : 0
-    return top >= 0.3 ? 1 + fills.findIndex((f) => f >= 0.9 * top) : Infinity
+    if (top < 0.3) return Infinity
+    const whole = 1 + fills.findIndex((f) => f >= 0.9 * top)
+    /*
+     * A field smaller than the window (#276: hatched islands 3 ft across):
+     * the window only fills once the close reaches over the blank between
+     * one field and the next, which is not the stroke gap. Where the pattern
+     * is already solid around the point at a small close that leaves much of
+     * the window empty, and what it makes solid stands on its own, that
+     * close is the gap.
+     */
+    const small = a0 === null ? -1 : (seedLocal.get(a0) ?? []).findIndex((f) => f >= 0.9)
+    if (small < 0 || small + 1 >= whole || 2 * (small + 1) * c > 7 || fills[small]! >= Math.min(0.65, 0.8 * top)) return whole
+    return islandAt(a0!, small + 1) ? small + 1 : whole
+  }
+  /**
+   * Whether the pattern closed by `r` is an island at the point: blank all
+   * round within 40 points, and at least 24 points across both ways. One
+   * cassette of a cassette ceiling or one panel of a slat ceiling is not: it
+   * is narrower, or its strokes run on.
+   */
+  const islandAt = (a0: number, r: number): boolean => {
+    const reach = { x0: sx - 40, y0: sy - 40, x1: sx + 40, y1: sy + 40 }
+    const g = patternGrid(a0, reach, c)
+    const { labels } = labelCells(closeXY(drawFamily(g, a0, reach).mask, g.w, g.h, 2 * r, r), g.w, g.h)
+    const l = labels[Math.floor(gridY(g, sx, sy)) * g.w + Math.floor(gridX(g, sx, sy))]!
+    if (l === 0) return false
+    let x0 = Infinity, x1 = -1, y0 = Infinity, y1 = -1
+    for (let y = 0; y < g.h; y++) {
+      for (let x = 0; x < g.w; x++) {
+        if (labels[y * g.w + x] !== l) continue
+        const p = gridPoint(g, x + 0.5, y + 0.5)
+        if (Math.abs(p.x - sx) > 39 || Math.abs(p.y - sy) > 39) return false
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y)
+      }
+    }
+    return (x1 - x0 + 1) * c >= 24 && (y1 - y0 + 1) * c >= 24
   }
   let angle: number | null = null
   let fills: number[] = []
@@ -787,7 +863,7 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
       for (const cand of pa.angles) {
         if (cand.weight < 0.15 * pa.angles[0]!.weight) continue
         const f = fillCurve(cand.angle)
-        const gap = gapOf(f)
+        const gap = gapOf(f, cand.angle)
         const covers = Number.isFinite(gap) && (seedCovered.get(cand.angle)?.[gap - 1] ?? false)
         alternatives.push({ angleDeg: Math.round(cand.angle * 100) / 100, strokeGapPoints: Number.isFinite(gap) ? Math.round(2 * gap * c * 100) / 100 : null, coversPoint: covers, chosen: false })
         if (!Number.isFinite(gap)) continue
@@ -818,7 +894,7 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
   diag.patternSegments = drawn.count
   let base = drawn.mask
   let source: 'linework' | 'image' = 'linework'
-  let rFill = gapOf(fills)
+  let rFill = gapOf(fills, angle)
   const sgx = Math.floor(gridX(g, sx, sy)), sgy = Math.floor(gridY(g, sx, sy))
   if (!Number.isFinite(rFill)) {
     if (ink === null) {
@@ -943,14 +1019,10 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
       if (!(d >= 0.5 * seedDensity && d <= 2 * seedDensity)) continue
       // Another field must be at least twice `minWidthPoints` across somewhere:
       // a wall drawn with the same hatch is a long strip, not a ceiling.
-      // One empty cell around it: the erosion reads outside its grid as set.
       const bx0 = bbox[l * 4]! - 1, by0 = bbox[l * 4 + 1]! - 1, bw = bbox[l * 4 + 2]! - bx0 + 2, bh = bbox[l * 4 + 3]! - by0 + 2
       const sub = new Uint8Array(bw * bh)
       for (let y = 1; y < bh - 1; y++) for (let x = 1; x < bw - 1; x++) sub[y * bw + x] = labels[(by0 + y) * w + bx0 + x] === l ? 1 : 0
-      const core = erodeXY(sub, bw, bh, 2 * rOpen, 2 * rOpen)
-      let left = 0
-      for (let i = 0; i < core.length; i++) left += core[i]!
-      if (left > 0) chosen.push(l)
+      if (holdsCircle(sub, bw, bh, 2 * rOpen)) chosen.push(l)
     }
   }
 
