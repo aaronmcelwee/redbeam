@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.186 — 2026-12-23
+
+### Agents
+
+- **Small hatched islands trace one by one.** On a plan with several small hatched ceilings a few feet across, `redbeam_trace_field` either drew one outline round all of them or, with a bridge gap given, returned only the one at the point. The space between the islands was read as the space between the hatch's strokes, and an island hatched at 45 degrees to its sides was taken for a hatched wall and left out. With `all`, each island now comes back as its own field.
+
 ## 0.3.185 — 2026-12-22
 
 ### Agents
