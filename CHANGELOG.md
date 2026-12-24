@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.187 — 2026-12-24
+
+### Agents
+
+- **Wall fins drawn as boxes are counted.** `redbeam_detect_pattern` could not read a row of small closed boxes, such as 75 x 130 mm fins at 150 mm on centre in plan. At 1:100 it skipped their short sides and read the wall lines instead, and at 1:50 it counted both faces of every fin. It now counts each box once and gives the number, the spacing centre to centre and the box size.
+
 ## 0.3.186 — 2026-12-23
 
 ### Agents
