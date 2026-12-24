@@ -13,6 +13,7 @@
  * Pure, so it is tested without a window.
  */
 import { formatFeetInches, resolveScaleForRings, type ScaleRegion } from '@redbeam/domain'
+import { boxMembers, type BoxMembers } from './boxMembers.js'
 
 export interface Measurement {
   /** Length along the points, closing back to the first when `closed`. */
@@ -242,8 +243,8 @@ export interface DetectedPattern {
   /** The box the members fill, normalized. */
   extent: { x0: number; y0: number; x1: number; y1: number }
   feetPerPoint: number | null
-  /** Members told apart by how they are drawn (one line, or faces this far apart), most common first. */
-  memberTypes: Array<{ type: string; drawnAs: 'faces' | 'one line'; faceWidthPoints?: number; faceWidthFeet?: number | null; faceWidth?: string | null; count: number; lengthPoints: number; length: string | null }>
+  /** Members told apart by how they are drawn (one line, faces this far apart, or closed boxes this wide), most common first. */
+  memberTypes: Array<{ type: string; drawnAs: 'faces' | 'one line' | 'boxes'; faceWidthPoints?: number; faceWidthFeet?: number | null; faceWidth?: string | null; count: number; lengthPoints: number; length: string | null }>
   /** The member kinds in order across the field, by letter, when there is more than one. */
   sequence?: string
   /** A kind that recurs every Nth member, as a beam every 4th member with slabs between. */
@@ -260,6 +261,66 @@ const median = (xs: number[]): number => {
   return s.length % 2 === 1 ? s[m]! : (s[m - 1]! + s[m]!) / 2
 }
 
+type PatternOptions = { feetPerPoint?: number | null; inside?: { x0: number; y0: number; x1: number; y1: number }; minLengthPoints?: number }
+
+/**
+ * A drawn pattern of members in a box: read from the parallel lines, or, for
+ * members drawn as small closed boxes (wall fins in plan), from the boxes.
+ *
+ * The lines keep the say wherever they read cleanly. The boxes are used only
+ * when the lines give no regular pattern, or count every face of a box as a
+ * member, and only when what is left without the boxes is not the larger
+ * field (a baffle ceiling with a row of light fixtures in it).
+ */
+export function detectPattern(
+  flat: ArrayLike<number>, page: { width: number; height: number }, opts: PatternOptions = {},
+): DetectedPattern | { error: string } {
+  const byLines = linePattern(flat, page, opts)
+  const clean = !('error' in byLines) && byLines.regularity >= 0.8 && (byLines.memberTypes.length === 1 || byLines.repeat !== undefined)
+  if (clean && byLines.memberTypes[0]!.drawnAs === 'faces') return byLines
+  const { lines } = linesFromSegments(flat, page, {
+    ...(opts.inside !== undefined ? { inside: opts.inside } : {}),
+    minLengthPoints: opts.minLengthPoints ?? 1, dedupe: true, limit: 200_000,
+  })
+  const boxes = boxMembers(lines.map((l) => ({ x1: l.x1 * page.width, y1: l.y1 * page.height, x2: l.x2 * page.width, y2: l.y2 * page.height })))
+  if (boxes === null) return byLines
+  // Every face read as a member: twice as many, evenly spaced.
+  if (clean && Math.abs(byLines.runs - 2 * boxes.runs) > 1 + 0.1 * boxes.runs) return byLines
+  const rest = linePattern(lines.flatMap((l, i) => (boxes.sides.has(i) ? [] : [l.x1, l.y1, l.x2, l.y2])), page, opts)
+  if (!('error' in rest) && rest.runs > boxes.runs) return byLines
+  return patternFromBoxes(boxes, page, opts.feetPerPoint ?? null)
+}
+
+function patternFromBoxes(b: BoxMembers, page: { width: number; height: number }, fpp: number | null): DetectedPattern {
+  const r5 = (n: number) => Math.round(n * 1e5) / 1e5
+  const feet = (pts: number) => (fpp === null ? null : r3(pts * fpp))
+  const words = (pts: number) => (fpp === null ? null : formatFeetInches(pts * fpp))
+  const a = (b.angle * Math.PI) / 180
+  const L = 0.05 * Math.min(page.width, page.height)
+  const cx = (b.extent.x0 + b.extent.x1) / 2, cy = (b.extent.y0 + b.extent.y1) / 2
+  const deg = Math.round(b.angle) % 180
+  return {
+    direction: deg <= 1 || deg >= 179 ? 'horizontal' : Math.abs(deg - 90) <= 1 ? 'vertical' : deg,
+    directionLine: {
+      x1: r5((cx - Math.cos(a) * L) / page.width), y1: r5((cy - Math.sin(a) * L) / page.height),
+      x2: r5((cx + Math.cos(a) * L) / page.width), y2: r5((cy + Math.sin(a) * L) / page.height),
+    },
+    members: b.count,
+    runs: b.runs,
+    rows: b.rows,
+    spacingPoints: r3(b.spacing), spacingFeet: feet(b.spacing), spacing: words(b.spacing),
+    regularity: Math.round(b.regularity * 100) / 100,
+    memberLengthPoints: r3(b.long), memberLengthFeet: feet(b.long), memberLength: words(b.long),
+    extent: { x0: r5(b.extent.x0 / page.width), y0: r5(b.extent.y0 / page.height), x1: r5(b.extent.x1 / page.width), y1: r5(b.extent.y1 / page.height) },
+    feetPerPoint: fpp,
+    memberTypes: [{
+      type: 'A', drawnAs: 'boxes', faceWidthPoints: r3(b.short), faceWidthFeet: feet(b.short), faceWidth: words(b.short),
+      count: b.count, lengthPoints: r3(b.long), length: words(b.long),
+    }],
+    note: 'members drawn as closed boxes, each counted once; spacing is centre to centre along the row, and other lines in the box are left out',
+  }
+}
+
 /**
  * A drawn pattern of parallel members (baffles, planks, slats) read off the
  * drawing's own lines in a box: which way the members run, how far apart they
@@ -270,10 +331,10 @@ const median = (xs: number[]): number => {
  * close lines, count as one member at their mid-line once the gap between
  * them is under half the spacing), and the spacing is the median gap.
  */
-export function detectPattern(
+function linePattern(
   flat: ArrayLike<number>,
   page: { width: number; height: number },
-  opts: { feetPerPoint?: number | null; inside?: { x0: number; y0: number; x1: number; y1: number }; minLengthPoints?: number } = {},
+  opts: PatternOptions = {},
 ): DetectedPattern | { error: string } {
   const fpp = opts.feetPerPoint ?? null
   const { lines } = linesFromSegments(flat, page, {

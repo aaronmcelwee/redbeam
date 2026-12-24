@@ -173,4 +173,70 @@ describe('detectPattern', () => {
     expect(r.ignoredLines).toBeGreaterThan(0)
     expect(r.memberTypes[0]).toMatchObject({ drawnAs: 'faces' })
   })
+
+  /*
+   * Wall fins drawn as 75 x 130 mm boxes at 150 mm on centre (issue #282).
+   * At 1:100 the sides are under 4 pt and only the wall was read; at 1:50 a
+   * fin is as wide as the gap beside it, so 40 fins read as 80 members.
+   */
+  describe('members drawn as boxes', () => {
+    const MM = 72 / 25.4
+    const fins = (scale: number, opts: { n?: number; w?: number; d?: number; oc?: number; skip?: number[]; turn?: number; y?: number } = {}) => {
+      const { n = 40, w = 75, d = 130, oc = 150, skip = [], turn = 0, y = 300 } = opts
+      const k = MM / scale, c = Math.cos((turn * Math.PI) / 180), s = Math.sin((turn * Math.PI) / 180)
+      const out: number[] = []
+      for (let i = 0; i < n; i++) {
+        if (skip.includes(i)) continue
+        const x0 = i * oc * k
+        const at = ([[0, 0], [w, 0], [w, d], [0, d]] as const).map(([dx, dy]) => {
+          const x = x0 + dx * k, yy = dy * k
+          return [(200 + x * c - yy * s) / 1000, (y + x * s + yy * c) / 1000] as const
+        })
+        at.forEach((p, j) => out.push(...p, ...at[(j + 1) % 4]!))
+      }
+      return out
+    }
+    const line = (x1: number, y1: number, x2: number, y2: number) => [x1 / 1000, y1 / 1000, x2 / 1000, y2 / 1000]
+    const wall = [...line(190, 290, 620, 290), ...line(190, 294, 620, 294), ...line(190, 299.4, 620, 299.4), ...line(192, 290, 192, 299), ...line(236, 290, 236, 299), ...line(371, 290, 371, 299)]
+    const read = (flat: number[], scale: number) => {
+      const r = detectPattern(flat, pg, { feetPerPoint: (scale / MM) / 304.8 })
+      if ('error' in r) throw new Error(r.error)
+      return r
+    }
+
+    for (const scale of [100, 50]) {
+      for (const [name, around] of [['alone', []], ['along a wall', wall]] as const) {
+        it(`counts fins at 1:${scale}, ${name}`, () => {
+          const r = read([...fins(scale), ...around], scale)
+          expect(r).toMatchObject({ direction: 'vertical', runs: 40, rows: 1, members: 40, regularity: 1 })
+          expect(r.spacingFeet).toBeCloseTo(150 / 304.8, 2)
+          expect(r.memberTypes).toHaveLength(1)
+          expect(r.memberTypes[0]).toMatchObject({ drawnAs: 'boxes', count: 40 })
+          expect(r.memberTypes[0]!.faceWidthFeet).toBeCloseTo(75 / 304.8, 2)
+          expect(r.memberLengthFeet).toBeCloseTo(130 / 304.8, 2)
+        })
+      }
+    }
+
+    it('leaves out the fins missing at a door, and reads a turned wall', () => {
+      expect(read([...fins(100, { skip: [10, 11, 12] }), ...wall], 100)).toMatchObject({ members: 37 })
+      const turned = read(fins(100, { turn: 30 }), 100)
+      expect(turned).toMatchObject({ direction: 120, runs: 40, rows: 1 })
+      expect(turned.spacingFeet).toBeCloseTo(150 / 304.8, 2)
+    })
+
+    it('counts two rows of fins as rows', () => {
+      expect(read([...fins(100), ...fins(100, { y: 340 })], 100)).toMatchObject({ runs: 40, rows: 2, members: 80 })
+    })
+
+    it('does not take butted tiles, or lights in an uneven baffle field, for members', () => {
+      const tiles = detectPattern(fins(100, { w: 150, d: 150 }), pg)
+      if (!('error' in tiles)) expect(tiles.memberTypes.some((t) => t.drawnAs === 'boxes')).toBe(false)
+      const baffles: number[] = []
+      let x = 200
+      for (let i = 0; i < 40; i++) { x += [7, 11, 16, 9, 13][i % 5]!; baffles.push(...line(x, 100, x, 500)) }
+      const lights = fins(100, { n: 6, w: 600, d: 1200, oc: 2400 })
+      expect(read([...baffles, ...lights], 100).memberTypes.some((t) => t.drawnAs === 'boxes')).toBe(false)
+    })
+  })
 })
