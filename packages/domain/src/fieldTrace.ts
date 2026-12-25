@@ -135,6 +135,8 @@ export interface FieldTraceDiagnostics {
   ms: number
   /** With edge 'hatch': the hatch's spacing used (points) and the strokes kept as hatch. */
   hatch?: { periodPoints: number; members: number; strokes: number }
+  /** Read as a panel or tile grid, cell by cell: the module (points, along and across `angleDeg`) and the full panels drawn in the frame. */
+  panelGrid?: { modulePoints: [number, number]; panels: number }
   /** With fitEdges: outline corners moved onto drawn lines. */
   fittedCorners?: number
   /** The strong stroke directions at the point, when there was a choice: retry with `angleDeg` if the wrong one was taken. */
@@ -698,6 +700,141 @@ export function fitRingToLines(ring: Polygon, lines: Float64Array, tol: number, 
   return { ring: selfCrosses(squared) ? out : squared, moved }
 }
 
+/** A panel or tile grid's cells as a field: the set cells, the module (points, along and across the pattern direction) and the panels counted. */
+interface PanelField { solid: Uint8Array; module: [number, number]; panels: number }
+
+/** Lines closer than this are one drawn line (a tee's two edges); a wall's two faces are further apart. Points. */
+const ONE_LINE_POINTS = 1.5
+/** A grid whose panels are narrower than this is a hatch: its strokes close into a solid without reaching over a border. Points. */
+const MIN_PANEL_POINTS = 10
+
+/**
+ * The field of a panel or tile grid, read from its cells (#287).
+ *
+ * Closing strokes works while they are a few points apart. A grid of 30 x 51
+ * inch panels at 1/8" has them 22 points apart, and a close that joins those
+ * also reaches across a gypsum border or a wall into the next room. A grid
+ * needs no close: its lines cross, so every panel is a closed cell. The
+ * module is the cell size that repeats around the point; the field is the
+ * cells no bigger than that which share a line with one another. A border or
+ * a corridor is one long cell, and stops it.
+ *
+ * `ink` is every drawn line on the grid, whatever its direction; `strokes`
+ * the lines along and across the pattern, in grid cells. Null when the point
+ * is not in such a grid: strokes with nothing crossing them, a cell size that
+ * does not repeat both ways, a panel too small, or a pattern whose lines run
+ * on past its last whole cell with nothing drawn to close it.
+ */
+function panelField(ink: Uint8Array, g: PatternGrid, sgx: number, sgy: number, strokes: number[]): PanelField | null {
+  const { w, h, c } = g
+  if (sgx < 0 || sgy < 0 || sgx >= w || sgy >= h) return null
+  const { labels, sizes } = labelCells(closeXY(ink, w, h, 1, 1).map((v) => (v ? 0 : 1)), w, h)
+  const n = sizes.length
+  const box = new Int32Array(n * 4)
+  for (let l = 1; l < n; l++) { box[l * 4] = w; box[l * 4 + 1] = h; box[l * 4 + 2] = -1; box[l * 4 + 3] = -1 }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const l = labels[y * w + x]! * 4
+      if (l === 0) continue
+      if (x < box[l]!) box[l] = x
+      if (y < box[l + 1]!) box[l + 1] = y
+      if (x > box[l + 2]!) box[l + 2] = x
+      if (y > box[l + 3]!) box[l + 3] = y
+    }
+  }
+  const wide = (l: number) => box[l * 4 + 2]! - box[l * 4]! + 1
+  const tall = (l: number) => box[l * 4 + 3]! - box[l * 4 + 1]! + 1
+  const midX = (l: number) => (box[l * 4]! + box[l * 4 + 2]!) / 2
+  const midY = (l: number) => (box[l * 4 + 1]! + box[l * 4 + 3]!) / 2
+  const isRect = (l: number) => sizes[l]! >= 0.85 * wide(l) * tall(l)
+
+  // The module: of the rectangles around the point, the size that covers the most.
+  const reach = 200 / c, least = MIN_PANEL_POINTS / c, slack = 2
+  const near: number[] = []
+  for (let l = 1; l < n; l++) {
+    if (wide(l) >= least && tall(l) >= least && Math.abs(midX(l) - sgx) <= reach && Math.abs(midY(l) - sgy) <= reach && isRect(l)) near.push(l)
+  }
+  let mw = 0, mh = 0, best = 0
+  for (const pivot of near) {
+    const same = near.filter((l) => Math.abs(wide(l) - wide(pivot)) <= slack && Math.abs(tall(l) - tall(pivot)) <= slack)
+    const covers = same.length * wide(pivot) * tall(pivot)
+    if (same.length < 4 || covers <= best) continue
+    // Repeats both ways: a row of rooms or a ladder of joists is not a grid.
+    const across = (at: (l: number) => number, step: number) => { const v = same.map(at); return Math.max(...v) - Math.min(...v) >= 0.4 * step }
+    if (!across(midX, wide(pivot)) || !across(midY, tall(pivot))) continue
+    best = covers
+    mw = median(same.map(wide)); mh = median(same.map(tall))
+  }
+  if (best === 0) return null
+
+  // A panel, part of one, or two run together where a light takes the line between them.
+  const pair = (a: number, b: number) =>
+    (Math.abs(a - 2 * mw) <= slack + 1 && Math.abs(b - mh) <= slack) || (Math.abs(a - mw) <= slack && Math.abs(b - 2 * mh) <= slack + 1)
+  const isPanel = Uint8Array.from({ length: n }, (_, l) =>
+    (l > 0 && ((wide(l) <= mw + slack && tall(l) <= mh + slack) || (isRect(l) && pair(wide(l), tall(l)))) ? 1 : 0))
+  const cells = new Uint8Array(w * h)
+  for (let i = 0; i < cells.length; i++) cells[i] = isPanel[labels[i]!]!
+  const join = Math.max(1, Math.floor(ONE_LINE_POINTS / c))
+  const solid = closeXY(cells, w, h, join, join)
+
+  // The point's own field must be a grid too, not one panel-sized box beside it.
+  const field = labelCells(solid, w, h)
+  let at = field.labels[sgy * w + sgx]!
+  for (let d = 1; at === 0 && d <= join + 1; d++) {
+    for (const [dx, dy] of [[d, 0], [-d, 0], [0, d], [0, -d]] as const) {
+      const x = sgx + dx, y = sgy + dy
+      if (at === 0 && x >= 0 && y >= 0 && x < w && y < h) at = field.labels[y * w + x]!
+    }
+  }
+  if (at === 0 || field.sizes[at]! < 4 * mw * mh) return null
+
+  // Lines that run on past the field into the open: its last cells are not closed, so the strokes say where it ends.
+  const mine = new Uint8Array(w * h)
+  for (let i = 0; i < mine.length; i++) mine[i] = field.labels[i] === at ? 1 : 0
+  const edge = dilateXY(mine, w, h, join + 2, join + 2)
+  let through = 0, runOn = 0
+  for (let k = 0; k < strokes.length; k += 4) {
+    const x0 = strokes[k]!, y0 = strokes[k + 1]!, dx = strokes[k + 2]! - x0, dy = strokes[k + 3]! - y0
+    const steps = Math.ceil(Math.hypot(dx, dy))
+    if (steps === 0) continue
+    const sideX = Math.round((-dy / steps) * (join + 2)), sideY = Math.round((dx / steps) * (join + 2))
+    let deep = 0, past = 0
+    for (let q = 0; q <= steps; q++) {
+      const x = Math.floor(x0 + (dx * q) / steps), y = Math.floor(y0 + (dy * q) / steps)
+      const has = (m: Uint8Array, px: number, py: number) => px >= 0 && py >= 0 && px < w && py < h && m[py * w + px] === 1
+      if (has(mine, x + sideX, y + sideY) && has(mine, x - sideX, y - sideY)) deep++
+      else if (!has(edge, x, y)) past++
+    }
+    if (deep < 0.3 * Math.min(mw, mh)) continue
+    through++
+    if (past > 0.2 * Math.min(mw, mh)) runOn++
+  }
+  if (runOn > 0.25 * through) return null
+
+  // A light drawn across two panels leaves a hole just their size.
+  const holes = labelCells(solid.map((v) => (v ? 0 : 1)), w, h)
+  const hb = new Int32Array(holes.sizes.length * 4)
+  for (let l = 1; l < holes.sizes.length; l++) { hb[l * 4] = w; hb[l * 4 + 1] = h; hb[l * 4 + 2] = -1; hb[l * 4 + 3] = -1 }
+  for (let i = 0; i < holes.labels.length; i++) {
+    const l = holes.labels[i]! * 4
+    if (l === 0) continue
+    const x = i % w, y = (i - x) / w
+    if (x < hb[l]!) hb[l] = x
+    if (y < hb[l + 1]!) hb[l + 1] = y
+    if (x > hb[l + 2]!) hb[l + 2] = x
+    if (y > hb[l + 3]!) hb[l + 3] = y
+  }
+  const fill = Uint8Array.from({ length: holes.sizes.length }, (_, l) => {
+    if (l === 0) return 0
+    const a = hb[l * 4 + 2]! - hb[l * 4]! + 1, b = hb[l * 4 + 3]! - hb[l * 4 + 1]! + 1
+    return holes.sizes[l]! >= 0.85 * a * b && pair(a, b) ? 1 : 0
+  })
+  let panels = 0
+  for (let i = 0; i < solid.length; i++) if (fill[holes.labels[i]!]) solid[i] = 1
+  for (let l = 1; l < n; l++) if (Math.abs(wide(l) - mw) <= slack && Math.abs(tall(l) - mh) <= slack && isRect(l)) panels++
+  return { solid, module: [Math.round((mw + 1) * c * 10) / 10, Math.round((mh + 1) * c * 10) / 10], panels }
+}
+
 export function traceField(input: FieldTraceInput): FieldTraceResult {
   const now = input.now ?? defaultNow
   const t0 = now()
@@ -896,6 +1033,25 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
   let source: 'linework' | 'image' = 'linework'
   let rFill = gapOf(fills, angle)
   const sgx = Math.floor(gridX(g, sx, sy)), sgy = Math.floor(gridY(g, sx, sy))
+  // Strokes too far apart to close without reaching over a border: a panel
+  // grid is read from its cells instead (#287).
+  let grid: PanelField | null = null
+  if (angle !== null && o.bridgePoints === undefined && 2 * rFill * c >= MIN_PANEL_POINTS) {
+    const every = new Uint8Array(w * h)
+    const strokes: number[] = []
+    for (let i = 0; i < nSeg; i++) {
+      const ax = gridX(g, segs[i * 4]!, segs[i * 4 + 1]!), ay = gridY(g, segs[i * 4]!, segs[i * 4 + 1]!)
+      const bx = gridX(g, segs[i * 4 + 2]!, segs[i * 4 + 3]!), by = gridY(g, segs[i * 4 + 2]!, segs[i * 4 + 3]!)
+      if (drawSegment(every, w, h, ax, ay, bx, by) && (inFamily(i, angle) || inFamily(i, angle + 90))) strokes.push(ax, ay, bx, by)
+    }
+    // The box's own edge closes the panels it cuts.
+    for (let i = 0; i < every.length; i++) if (!inBox[i]) every[i] = 1
+    grid = panelField(every, g, sgx, sgy, strokes)
+    if (grid !== null) {
+      diag.panelGrid = { modulePoints: grid.module, panels: grid.panels }
+      rFill = Math.ceil(Math.min(...grid.module) / (2 * c))
+    }
+  }
   if (!Number.isFinite(rFill)) {
     if (ink === null) {
       return fail('no-pattern', angle === null
@@ -929,11 +1085,11 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
   diag.bridgePoints = Math.round(2 * ry * c * 100) / 100
 
   // ---- 3. solid fields
-  const solid = openXY(closeXY(base, w, h, rx, ry), w, h, rOpen, rOpen)
+  const solid = grid !== null ? grid.solid : openXY(closeXY(base, w, h, rx, ry), w, h, rOpen, rOpen)
   for (let i = 0; i < solid.length; i++) solid[i] = solid[i]! & inBox[i]!
   // Edge at the hatch (Coinbase blind test #11): only strokes on the hatch's
   // own spacing hold the field up; a band of wall lines past them goes.
-  if (o.edge === 'hatch' && angle !== null && source === 'linework') {
+  if (grid === null && o.edge === 'hatch' && angle !== null && source === 'linework') {
     const lat = hatchMembers(segs, nSeg, angle, inFamily, box, sx, sy, o.strokeSpacingPoints)
     if (lat !== null) {
       const mask = new Uint8Array(w * h)
@@ -1027,7 +1183,7 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
   }
 
   const minCutoutCells = (o.minCutoutPoints2 ?? 100) / (c * c)
-  const eps = o.simplifyPoints ?? c
+  const eps = o.simplifyPoints ?? (grid !== null ? 2 * c : c)
   const inkBlur = ink === null ? null : boxMean(ink, w, h, Math.max(1, ry + 1))
   const isChosen = new Uint8Array(sizes.length)
   for (const l of chosen) isChosen[l] = 1
@@ -1036,9 +1192,9 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
 
   // Lines an edge may be fitted to: every drawn segment not of the pattern.
   let fitted = 0
-  const fitTol = Math.max(2 * c, 1.5 * (diag.hatch?.periodPoints ?? diag.strokeGapPoints))
+  const fitTol = grid !== null ? 2 * c : Math.max(2 * c, 1.5 * (diag.hatch?.periodPoints ?? diag.strokeGapPoints))
   // The open's square cuts a corner that points along the strokes back by its own width.
-  const cornerReach = (2 * rOpen + 1) * c + diag.strokeGapPoints
+  const cornerReach = grid !== null ? 2 * c : (2 * rOpen + 1) * c + diag.strokeGapPoints
   let edgeLines: Float64Array | null = null
   if (o.fitEdges === true) {
     const keep: number[] = []

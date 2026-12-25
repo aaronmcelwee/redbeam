@@ -11183,6 +11183,7 @@ export default function Workspace({
             edge: edgeAt,
             ...(d.hatch !== undefined ? { hatch: { spacingPoints: d.hatch.periodPoints, spacingFeet: fpp !== null && fpp > 0 ? Math.round(d.hatch.periodPoints * fpp * 1000) / 1000 : null, strokesKept: d.hatch.members, strokesRead: d.hatch.strokes } } : {}),
             ...(edgeAt === 'hatch' && d.hatch === undefined ? { hatchNote: 'could not read the hatch spacing here, so the field ends at the wall line; pass strokeSpacingFeet (the member spacing)' } : {}),
+            ...(d.panelGrid !== undefined ? { panelGrid: { moduleFeet: fpp !== null && fpp > 0 ? d.panelGrid.modulePoints.map((n) => Math.round(n * fpp * 100) / 100) : null, modulePoints: d.panelGrid.modulePoints, note: 'read cell by cell: the field ends where the panels do. moduleFeet is along, then across, `pattern.angle`' } } : {}),
             ...(d.fittedCorners !== undefined ? { cornersFittedToLines: d.fittedCorners } : {}),
             totalSquareFeet: fpp !== null && fpp > 0 ? Math.round(fields.reduce((n, f) => n + (f.areaSquareFeet ?? 0), 0) * 100) / 100 : null,
             timing: { readMs: Math.round(spent.readMs), renderMs: Math.round(spent.renderMs), traceMs: Math.round(spent.traceMs), passes: spent.passes },

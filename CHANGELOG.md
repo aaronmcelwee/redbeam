@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.188 — 2026-12-25
+
+### Agents
+
+- **Panel-grid ceilings trace room by room.** On a ceiling drawn as a wide panel grid, such as 30 x 51 inch panels at 1/8", `redbeam_trace_field` ran across gypsum borders and walls into the next rooms, or filled the box it was given. It now reads the grid panel by panel and stops where the panels stop. Grids too wide to be read as a hatch at all, such as 2 x 4 ft at 1/4", now trace too. The answer gives the panel size it read.
+
 ## 0.3.187 — 2026-12-24
 
 ### Agents
