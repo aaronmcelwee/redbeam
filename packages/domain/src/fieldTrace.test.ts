@@ -340,6 +340,89 @@ describe('traceField on small hatched islands (#276)', () => {
   })
 })
 
+describe('traceField on a panel grid (#287)', () => {
+  type Seg = [number, number, number, number]
+  const rect = (x0: number, y0: number, x1: number, y1: number): Seg[] => [[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1], [x0, y1, x0, y0]]
+  /** A grid of `px` x `py` panels inside a drawn edge, started off the corner as a layout is. */
+  const panels = (x0: number, y0: number, x1: number, y1: number, px: number, py: number): Seg[] => {
+    const out = rect(x0, y0, x1, y1)
+    for (let x = x0 + 0.6 * px; x < x1; x += px) out.push([x, y0, x, y1])
+    for (let y = y0 + 0.4 * py; y < y1; y += py) out.push([x0, y, x1, y])
+    return out
+  }
+  const trace = (segs: Seg[], x: number, y: number, options = {}, frame = { x0: 0, y0: 0, x1: 1, y1: 1 }) =>
+    traceField({ segments: norm(segs.flat()), page: PAGE, seed: { x: x / PAGE.width, y: y / PAGE.height }, frame, options: { fitEdges: true, ...options } })
+
+  /** Six rooms 200 x 180 with a 12 pt gypsum border round each grid, 6 pt walls between. */
+  const floor = (px: number, py: number): Seg[] => {
+    const out: Seg[] = []
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 2; j++) {
+        const x = 100 + i * 206, y = 100 + j * 186
+        out.push(...rect(x, y, x + 200, y + 180), ...panels(x + 12, y + 12, x + 188, y + 168, px, py))
+      }
+    }
+    return out
+  }
+  const ROOM_GRID = 176 * 156
+
+  it('stops at the border of the room, on the whole sheet and in a box round the room', () => {
+    for (const [px, py] of [[22.5, 38.25], [38.25, 22.5], [18, 18]] as const) {
+      for (const frame of [undefined, { x0: 0.098, y0: 98 / 800, x1: 0.302, y1: 282 / 800 }]) {
+        const r = trace(floor(px, py), 203, 195, {}, frame)
+        expect(r.ok).toBe(true)
+        if (!r.ok) continue
+        expect(Math.abs(areaOf(r.fields[0]!.rings) / ROOM_GRID - 1), `${px}x${py}`).toBeLessThan(0.025)
+        expect(r.diagnostics.panelGrid).toBeDefined()
+      }
+    }
+  })
+
+  it('with all, gives each room its own field', () => {
+    const r = trace(floor(22.5, 38.25), 203, 195, { all: true })
+    expect(r.ok && r.fields.length).toBe(6)
+  })
+
+  it('traces a grid too wide to be a hatch', () => {
+    const walls = [...rect(180, 180, 820, 620), ...rect(174, 174, 826, 626)]
+    const r = trace([...walls, ...panels(200, 200, 800, 600, 72, 36)], 500, 405)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(Math.abs(areaOf(r.fields[0]!.rings) / (600 * 400) - 1)).toBeLessThan(0.02)
+    expect(r.diagnostics.panelGrid!.modulePoints[0]).toBeCloseTo(72, 0)
+    expect(r.diagnostics.panelGrid!.modulePoints[1]).toBeCloseTo(36, 0)
+  })
+
+  it('keeps a light drawn over two panels in the field, and a column out of it', () => {
+    const segs = panels(200, 200, 800, 600, 18, 18)
+    // The light: a box on two panels with its corners crossed.
+    const lx = 200 + 0.6 * 18 + 5 * 18, ly = 200 + 0.4 * 18 + 5 * 18
+    segs.push(...rect(lx + 1, ly + 1, lx + 35, ly + 17), [lx + 1, ly + 1, lx + 35, ly + 17], [lx + 1, ly + 17, lx + 35, ly + 1])
+    // The column: the grid stops around it.
+    const col = { x0: 550, y0: 380, x1: 600, y1: 420 }
+    const cut = segs.flatMap(([ax, ay, bx, by]): Seg[] => {
+      if (ax === bx && ax > col.x0 && ax < col.x1) return [[ax, ay, ax, col.y0], [ax, col.y1, ax, by]]
+      if (ay === by && ay > col.y0 && ay < col.y1) return [[ax, ay, col.x0, ay], [col.x1, ay, bx, ay]]
+      return [[ax, ay, bx, by]]
+    })
+    cut.push(...rect(col.x0, col.y0, col.x1, col.y1))
+    const r = trace(cut, 500, 300)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.fields[0]!.cutouts).toHaveLength(1)
+    expect(Math.abs(areaOf(r.fields[0]!.rings) / (600 * 400 - 50 * 40) - 1)).toBeLessThan(0.02)
+  })
+
+  it('leaves a grid with no line round it to its strokes, not its last whole panel', () => {
+    const open: Seg[] = []
+    for (let x = 210; x < 800; x += 18) open.push([x, 200, x, 600])
+    for (let y = 207; y < 600; y += 18) open.push([200, y, 800, y])
+    const r = trace(open, 500, 405)
+    expect(r.ok && r.diagnostics.panelGrid).toBeUndefined()
+    if (r.ok) expect(areaOf(r.fields[0]!.rings)).toBeGreaterThan(0.93 * 600 * 400)
+  })
+})
+
 describe('holdsCircle', () => {
   it('matches the cell-by-cell meaning on random blobs', () => {
     let seed = 11
