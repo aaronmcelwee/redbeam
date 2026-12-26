@@ -144,6 +144,61 @@
 .agentsonstart-open > svg { flex: none; color: var(--agent); }
 .agentsonstart-open:hover { color: var(--rb-ink); }
 
+/* ---- a sheet offered to the person (SheetOffers.tsx) ---- */
+/*
+ * Top centre of the drawing, where the status toast is; the toast sits under
+ * an offer while one is up. The column lets the pointer through beside them.
+ */
+.sheetnotices {
+  position: absolute;
+  top: var(--ads-sp-3);
+  left: 0;
+  right: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ads-sp-2);
+  padding-inline: var(--ads-sp-4);
+  pointer-events: none;
+}
+.sheetnotices.onstart { position: fixed; }
+.sheetnotices > .statustoast { top: 0; }
+.sheetnotices:has(> .sheetoffer) > .statustoast { position: static; transform: none; animation: none; }
+.sheetoffer {
+  display: flex;
+  align-items: center;
+  gap: var(--ads-sp-3);
+  max-width: 100%;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--rb-surface-stroke);
+  border-radius: var(--ads-radius-l);
+  background: var(--rb-flyout-solid);
+  box-shadow: inset 3px 0 0 var(--agent-bright, var(--agent)), var(--rb-shadow-flyout);
+  color: var(--rb-ink);
+  font-size: var(--rb-body);
+  line-height: 20px;
+  pointer-events: auto;
+}
+.sheetoffer-text { min-width: 0; }
+.sheetoffer-who { display: flex; align-items: center; gap: 6px; color: var(--rb-ink-2); font-size: var(--rb-caption); line-height: 16px; }
+.sheetoffer-who > span:last-child, .sheetoffer-sheet, .sheetoffer-pdf { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheetoffer-pdf { color: var(--rb-ink-2); font-size: var(--rb-caption); line-height: 16px; }
+.sheetoffer > button { flex: none; }
+.sheetoffer-close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ads-radius-s);
+  background: transparent;
+  color: var(--rb-ink-2);
+  cursor: pointer;
+}
+.sheetoffer-close:hover { background: var(--rb-hover); color: var(--rb-ink); }
+
 /* ---- cursors on the sheet ---- */
 /* A picture of what agents are doing. It never takes the pointer. */
 .agentcursors {

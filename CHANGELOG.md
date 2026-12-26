@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.190 — 2026-12-26
+
+### Agents
+
+- **An agent can offer to show you a sheet.** Ask an agent to put a sheet in front of you and a notice appears at the top of the drawing with its name, the sheet and a **Go** button. Go turns to that sheet, and opens its PDF first if it is in another tab. The X closes the notice. Your screen does not move until you press Go, and each agent has one offer at a time (`redbeam_show_sheet`, #301).
+
 ## 0.3.189 — 2026-12-26
 
 ### Agents
