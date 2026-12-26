@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { pause, until } from './agents/wait.js'
-import { PRIORITY_THUMBNAIL, Viewer, clampViewport, segmentsInClip, linkAt, zoomAbout, type LineOverlay, type OverlaySet, type Viewport, type PageAnnotation, type PageLink } from '@redbeam/viewer'
+import { PEN_CHAIN, PRIORITY_THUMBNAIL, Viewer, clampViewport, segmentsInClip, linkAt, zoomAbout, type LineOverlay, type OverlaySet, type Viewport, type PageAnnotation, type PageLink } from '@redbeam/viewer'
 import PdfWorker from '@redbeam/viewer/worker?worker'
 import {
   calibrationFromReference, calculateScopeQuantities, parseNumberOrFraction, parseLengthInput, isLengthUnit,
@@ -8778,6 +8778,8 @@ export default function Workspace({
           const sort = params['sort']
           const { lines, total, duplicatesRemoved } = linesFromSegments(g.segments, ap.size, {
             feetPerPoint: fpp,
+            // A line drawn in short pieces is one line to whoever asks for lines of a length.
+            joinPieces: clip,
             minLengthPoints: minFromFeet ?? Math.max(0, Number(params['minLengthPoints'] ?? 2) || 0),
             ...(maxPts !== undefined ? { maxLengthPoints: maxPts } : {}),
             // Lines are cut to the box (the part inside it) unless `whole` asks for
@@ -10910,20 +10912,20 @@ export default function Workspace({
           // A gap wider than a third of the field would close the field itself.
           const gapFeet = Number.isFinite(gap) && gap > 0 ? gap
             : Number.isFinite(sizeFeet) && sizeFeet > 0 ? Math.min(3.5, sizeFeet / 6) : null
-          // Door leaves drawn open, small hatched symbols and strokes across the tile grid are not the room's edge
+          // Door leaves drawn open, small hatched symbols, strokes across the tile grid and grid lines running through are not the room's edge
           // (maxxit-submittals pdfgate _no_leaves, _fills, _grid_dirs): left out of the flood unless symbols: false.
           let floodSegs: ArrayLike<number> = g.segments
-          let symbolsLeftOut: { leaves: number; fills: number; offGrid: number } | null = null
+          let symbolsLeftOut: { leaves: number; fills: number; offGrid: number; gridLines: number } | null = null
           if (fpp !== undefined && fpp > 0 && params['symbols'] !== false) {
             const W = ap.size.width, H = ap.size.height, n = Math.floor(g.segments.length / 4)
             const strokes = Array.from({ length: n }, (_, i) => ({ x1: g.segments[i * 4]! * W, y1: g.segments[i * 4 + 1]! * H, x2: g.segments[i * 4 + 2]! * W, y2: g.segments[i * 4 + 3]! * H }))
             const gridPen = g.widths && g.pens ? sheetPens(penSegsFromFlat(g.segments, g.widths, g.pens, ap.size)).ceiling : null
-            const r = withoutSymbols(strokes, fpp, { ...(g.widths ? { widths: g.widths } : {}), gridPen })
-            if (r.leaves + r.fills + r.offGrid > 0) {
+            const r = withoutSymbols(strokes, fpp, { ...(g.widths ? { widths: g.widths } : {}), ...(g.pens ? { chain: Array.from(g.pens, (p) => (p & PEN_CHAIN) !== 0) } : {}), gridPen })
+            if (r.leaves + r.fills + r.offGrid + r.gridLines > 0) {
               const kept: number[] = []
               for (let i = 0; i < n; i++) if (r.keep[i]) kept.push(g.segments[i * 4]!, g.segments[i * 4 + 1]!, g.segments[i * 4 + 2]!, g.segments[i * 4 + 3]!)
               floodSegs = Float32Array.from(kept)
-              symbolsLeftOut = { leaves: r.leaves, fills: r.fills, offGrid: r.offGrid }
+              symbolsLeftOut = { leaves: r.leaves, fills: r.fills, offGrid: r.offGrid, gridLines: r.gridLines }
             }
           }
           const result = traceRegion({

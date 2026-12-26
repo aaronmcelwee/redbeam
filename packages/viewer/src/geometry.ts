@@ -123,6 +123,8 @@ export interface ObjectPen {
   /** 0xRRGGBB. */
   rgb: number
   dashed: boolean
+  /** A centre line: long dash, gap, short dash, gap. Drafting's line for a grid or an axis. */
+  chain?: boolean
   /** Filled and not stroked: a solid (poché, a filled symbol). */
   fillOnly: boolean
 }
@@ -131,6 +133,7 @@ export interface ObjectPen {
 export const PEN_DASHED = 1 << 24
 export const PEN_FILL_ONLY = 1 << 25
 export const PEN_KNOWN = 1 << 26
+export const PEN_CHAIN = 1 << 27
 
 export interface ExtractGeometryOptions {
   /**
@@ -180,7 +183,7 @@ export interface PageGeometry {
   segmentCount: number
   /**
    * Per segment, when the backend reads pens: the stroke width in PDF points,
-   * and the colour (0xRRGGBB) with PEN_DASHED / PEN_FILL_ONLY / PEN_KNOWN.
+   * and the colour (0xRRGGBB) with PEN_DASHED / PEN_FILL_ONLY / PEN_KNOWN / PEN_CHAIN.
    * The submittal's boundary check tells a wall face from a pattern, a
    * dimension or an overhead line by these, so REDBEAM can too.
    */
@@ -419,7 +422,7 @@ export function extractPageGeometry(
       // A width is in the object's own space: scaled by the matrix's mean stretch.
       const k = Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c)) || 1
       emitter.width = p ? p.width * k : 0
-      emitter.pen = p ? ((p.rgb & 0xffffff) | (p.dashed ? PEN_DASHED : 0) | (p.fillOnly ? PEN_FILL_ONLY : 0) | PEN_KNOWN) >>> 0 : 0
+      emitter.pen = p ? ((p.rgb & 0xffffff) | (p.dashed ? PEN_DASHED : 0) | (p.fillOnly ? PEN_FILL_ONLY : 0) | (p.chain ? PEN_CHAIN : 0) | PEN_KNOWN) >>> 0 : 0
     }
     return walkPath(backend, obj, matrix, box, curveSteps, emitter)
   }
@@ -667,13 +670,13 @@ export function createPdfiumGeometryBackend(
           const u = new Uint32Array(heap().buffer, scratch, 3)
           rgb = ((u[0]! & 255) << 16) | ((u[1]! & 255) << 8) | (u[2]! & 255)
         }
-        const dashed = (pdfium.FPDFPageObj_GetDashCount?.(obj) ?? 0) > 0
+        const dashes = pdfium.FPDFPageObj_GetDashCount?.(obj) ?? 0
         let fillOnly = false
         if (pdfium.FPDFPath_GetDrawMode?.(obj, scratch, scratch + 4)) {
           const d = new Int32Array(heap().buffer, scratch, 2)
           fillOnly = d[0]! !== 0 && d[1]! === 0
         }
-        return { width, rgb, dashed, fillOnly }
+        return { width, rgb, dashed: dashes > 0, chain: dashes === 4, fillOnly }
       },
     } : {}),
   }

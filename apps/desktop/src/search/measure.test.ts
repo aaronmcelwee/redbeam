@@ -240,3 +240,33 @@ describe('detectPattern', () => {
     })
   })
 })
+
+describe('a line drawn in short pieces (#161)', () => {
+  const pg = { width: 1000, height: 1000 }
+  const box = { x0: 0, y0: 0, x1: 1, y1: 1 }
+  const row = (n: number, step: number, dash: number, y = 0.4) => Array.from({ length: n }, (_, i) => [0.1 + i * step, y, 0.1 + i * step + dash, y]).flat()
+  it('is found by its whole length', () => {
+    const flat = row(12, 0.02, 0.02)
+    expect(linesFromSegments(flat, pg, { minLengthPoints: 45 }).total).toBe(0)
+    const r = linesFromSegments(flat, pg, { minLengthPoints: 45, joinPieces: box })
+    expect(r.lines).toHaveLength(1)
+    expect(r.lines[0]).toMatchObject({ x1: 0.1, x2: 0.34, lengthPoints: 240, angle: 0 })
+    expect(r.lines[0]!.cut).toBeUndefined()
+  })
+  it('is found when drawn backwards, out of order, on a slant, or as the two sides of a filled line', () => {
+    const slant = Array.from({ length: 12 }, (_, i) => 11 - i).flatMap((i) => [0.1 + (i + 1) * 0.02, 0.1 + (i + 1) * 0.011, 0.1 + i * 0.02, 0.1 + i * 0.011])
+    expect(linesFromSegments(slant, pg, { minLengthPoints: 45, joinPieces: box }).lines).toHaveLength(1)
+    const filled = [...row(12, 0.02, 0.02), ...row(12, 0.02, 0.02, 0.4004)]
+    expect(linesFromSegments(filled, pg, { minLengthPoints: 45, joinPieces: box }).lines).toHaveLength(1)
+  })
+  it('leaves dashes, curves and pieces already long enough as drawn', () => {
+    expect(linesFromSegments(row(12, 0.02, 0.014), pg, { minLengthPoints: 45, joinPieces: box }).total).toBe(0)
+    const arc = Array.from({ length: 24 }, (_, i) => [i, i + 1].flatMap((k) => { const a = (k / 24) * Math.PI / 2; return [0.5 + 0.2 * Math.cos(a), 0.5 + 0.2 * Math.sin(a)] })).flat()
+    expect(linesFromSegments(arc, pg, { minLengthPoints: 45, joinPieces: box }).total).toBe(0)
+    expect(linesFromSegments(row(3, 0.05, 0.05), pg, { minLengthPoints: 45, joinPieces: box }).total).toBe(3)
+  })
+  it('says so when the joined line runs past the box that was read', () => {
+    const r = linesFromSegments(row(12, 0.02, 0.02), pg, { minLengthPoints: 45, joinPieces: { x0: 0, y0: 0, x1: 0.3, y1: 1 } })
+    expect(r.lines[0]!.cut).toBe(true)
+  })
+})
