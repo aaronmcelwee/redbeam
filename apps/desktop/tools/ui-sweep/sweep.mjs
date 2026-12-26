@@ -1656,6 +1656,44 @@ const STEPS = [
     await page.screenshot({ path: join(out, `${shotPrefix}agent-together.png`) })
     return problems
   }],
+  ['agent-offer', async (page) => {
+    /*
+     * Issue #301: asked to show the person a sheet, a session offers it with
+     * a Go button (Aaron, 2026-12-26). Nothing moves until they press it.
+     */
+    const problems = []
+    await shown(page).locator('[data-tab][role="tab"]').first().click()
+    await page.waitForTimeout(600)
+    const at = async () => (await person(page)).sheet
+    const before = JSON.stringify(await person(page))
+    const offer = shown(page).locator('.sheetoffer')
+    const made = await agentAct(page, AGENTS[2], 'show_sheet', { file: FILE, sheet: 'A6.01' })
+    await page.waitForTimeout(400)
+    if (made.offered !== true) problems.push(`agent-offer: the offer was refused: ${JSON.stringify(made).slice(0, 160)}`)
+    if (JSON.stringify(await person(page)) !== before) problems.push(`agent-offer: the person's view moved before they pressed Go: ${before} became ${JSON.stringify(await person(page))}`)
+    if (!/wants to show you\s*A6\.01/.test(await offer.innerText().catch(() => ''))) problems.push(`agent-offer: the offer should name the sheet, says ${await offer.innerText().catch(() => 'nothing')}`)
+    problems.push(...await inspect(page))
+    await page.screenshot({ path: join(out, `${shotPrefix}agent-offer-up.png`) })
+    // A second replaces the first; closing it moves nothing.
+    await agentAct(page, AGENTS[2], 'show_sheet', { file: FILE, page: 6 })
+    await page.waitForTimeout(300)
+    if (await offer.count() !== 1) problems.push(`agent-offer: one session should have one offer up, has ${await offer.count()}`)
+    await offer.locator('.sheetoffer-close').click()
+    await page.waitForTimeout(300)
+    if (await offer.count() !== 0) problems.push('agent-offer: X did not close the offer')
+    if (JSON.stringify(await person(page)) !== before) problems.push('agent-offer: closing the offer moved the view')
+    await agentAct(page, AGENTS[2], 'show_sheet', { file: FILE, sheet: 'A6.01' })
+    await offer.getByRole('button', { name: 'Go to A6.01' }).click()
+    await page.waitForTimeout(900)
+    if (!String(await at()).includes('A6.01')) problems.push(`agent-offer: Go should turn to A6.01, the sheet showing is ${await at()}`)
+    if (await offer.count() !== 0) problems.push('agent-offer: the offer stayed up after Go')
+    const again = await agentAct(page, AGENTS[2], 'show_sheet', { file: FILE, sheet: 'A6.01' })
+    if (again.alreadyShowing !== true) problems.push(`agent-offer: a sheet already on screen needs no offer: ${JSON.stringify(again).slice(0, 160)}`)
+    // Back where the next steps expect to be.
+    await shown(page).getByText('COVER SHEET', { exact: true }).first().click()
+    await page.waitForTimeout(600)
+    return problems
+  }],
   ['agent-finish', async (page) => {
     // A session waits at a gate, then finishes: what it wrote goes to the person's strip, what it only read closes, and nothing is left to referee.
     const problems = []
@@ -1707,6 +1745,20 @@ const STEPS = [
     const closed = await agentAct(page, AGENTS[2], 'close_tab', {})
     if (closed.closed === undefined) problems.push(`agents-start: an agent could not close its own tab: ${JSON.stringify(closed).slice(0, 140)}`)
     await page.waitForTimeout(400)
+    // With nothing of theirs open, a session's offer of a sheet (#301) is on the start page, and Go opens its PDF there.
+    await agentCall(page, AGENTS[2], 'open_file', { path: AGENT_FILES[2], wait: true })
+    await agentAct(page, AGENTS[2], 'show_sheet', { file: AGENT_FILES[2], page: 6 })
+    await page.waitForTimeout(400)
+    const offer = page.locator('.sheetoffer')
+    if (await shown(page).count() !== 0) problems.push('agents-start: an offer of a sheet opened its PDF before the person pressed Go')
+    if (!(await offer.innerText().catch(() => '')).includes('in Clinic')) problems.push(`agents-start: the offer should name its PDF, says ${await offer.innerText().catch(() => 'nothing')}`)
+    problems.push(...await inspect(page))
+    await page.screenshot({ path: join(out, `${shotPrefix}agent-offer-start.png`) })
+    await offer.locator('.primarybtn').click()
+    await shown(page).locator('.sheetrow').first().waitFor({ timeout: 20000 })
+    await page.waitForTimeout(1500)
+    const there = await person(page)
+    if (!String(there.sheet).includes('A6.10')) problems.push(`agents-start: Go should open Clinic at A6.10, the sheet showing is ${there.sheet}`)
     return problems
   }],
   /*

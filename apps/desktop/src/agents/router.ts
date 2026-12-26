@@ -103,7 +103,8 @@ const QUANTITY_READS = new Set(['get_bom', 'get_piece_list', 'export'])
 /** A write, or a quantity read: calls that must name their PDF when the session has two open (#135). */
 export function needsFile(action: string, params: Record<string, unknown>): boolean {
   if (callWrites(action, params)) return true
-  return action === 'invoke_ui_action' && typeof params['action'] === 'string' && QUANTITY_READS.has(params['action'])
+  // An offer of a sheet in the wrong PDF would send the person to the wrong drawing.
+  return action === 'invoke_ui_action' && typeof params['action'] === 'string' && (QUANTITY_READS.has(params['action']) || params['action'] === 'show_sheet')
 }
 /** Reads that answer for any sheet without showing it. */
 const READS_ANY_SHEET = new Set(['find_text', 'get_words', 'list_sheets', 'list_markups', 'get_bom', 'get_piece_list', 'get_history'])
@@ -321,6 +322,11 @@ export class BridgeRouter {
         page: typeof result['page'] === 'number' ? result['page'] : null,
         file: tab.file,
       })
+      if (action === 'invoke_ui_action' && params['action'] === 'show_sheet' && !failed) {
+        this.deps.roster.offerSheet(agent.id, result['alreadyShowing'] === true ? null : {
+          file: tab.file, page: Number(result['page']), sheet: String(result['sheet'] ?? ''), title: String(result['title'] ?? ''),
+        })
+      }
       const now = tabFor(this.deps.tabs(), tab.file)
       if (now !== undefined && !glance) {
         this.deps.roster.touch(agent.id, tab.file, { wrote: !failed && callWrites(action, params), guest: now.owner !== agent.id })
@@ -527,7 +533,7 @@ export class BridgeRouter {
    * Finish a session, and settle its tabs so the person is left nothing to
    * referee (Aaron, 2026-11-24):
    *
-   *  - a PDF it wrote in, or named in `keep`, goes to the person's own tab
+   *  - a PDF it wrote in, named in `keep`, or is still offering a sheet of, goes to the person's own tab
    *    strip, saved, without being shown;
    *  - a PDF it only read is closed, and listed in the session's summary to
    *    reopen;
@@ -540,7 +546,8 @@ export class BridgeRouter {
     if (agent === undefined) return { error: 'no such session' }
     if (agent.state === 'gone') return { ended: true, note: 'This session had already finished.' }
     const own = agentTabs(this.deps.tabs(), agentId)
-    const kept = (file: string) => keep.some((k) => tabNamed(own, k)?.file === file)
+    const offered = agent.offer?.file
+    const kept = (file: string) => keep.some((k) => tabNamed(own, k)?.file === file) || (offered !== undefined && samePath(offered, file))
     const wrote = (file: string) => agent.wrote.some((f) => samePath(f, file))
     const handedBack: string[] = []
     const closed: string[] = []
@@ -568,7 +575,7 @@ export class BridgeRouter {
       }
       this.deps.handBack(tab.file, agent)
       handedBack.push(tab.file)
-      why[tab.file] = wrote(tab.file) ? 'you changed it' : kept(tab.file) ? 'you asked to keep it' : watched ? 'only read, but the person is looking at it, so it was not closed under them' : 'only read, but it could not be closed just now'
+      why[tab.file] = wrote(tab.file) ? 'you changed it' : kept(tab.file) ? (offered !== undefined && samePath(offered, tab.file) ? 'you offered the person a sheet of it' : 'you asked to keep it') : watched ? 'only read, but the person is looking at it, so it was not closed under them' : 'only read, but it could not be closed just now'
     }
     this.deps.roster.settle(agentId, handedBack, closed)
     return {

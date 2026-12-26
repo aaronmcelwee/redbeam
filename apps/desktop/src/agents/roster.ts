@@ -100,6 +100,16 @@ export interface SessionEnd {
   closed: readonly string[]
 }
 
+/** A sheet a session asked to show the person. It waits for their click; it never turns the page itself. */
+export interface SheetOffer {
+  file: string
+  /** Zero-based. */
+  page: number
+  /** The sheet's number and title, as the sheet list has them. */
+  sheet: string
+  title: string
+}
+
 export interface Agent {
   id: string
   /** The whole name, unique in the window: "ChatGPT · Nokia Canada North Campus takeoff". */
@@ -125,6 +135,8 @@ export interface Agent {
   /** The person's PDFs it is working in as a guest. */
   guestIn: readonly string[]
   activity: AgentActivity | null
+  /** The sheet it is offering to show the person: one at a time, the newest. Outlives the session, until answered. */
+  offer?: SheetOffer | null
   /** The PDF its calls go to when they name none: the one it opened or addressed last. */
   current: string | null
   /** Epoch ms of its first and latest call. */
@@ -213,6 +225,7 @@ export function describeCall(method: string, params: Record<string, unknown>): s
   const kind = typeof params['kind'] === 'string' ? params['kind'] : ''
   switch (action) {
     case 'go_to_page': return params['sheet'] !== undefined ? `Opening sheet ${quote(params['sheet'], 16)}` : 'Turning to another sheet'
+    case 'show_sheet': return 'Offering to show you a sheet'
     case 'list_sheets': return 'Reading the sheet list'
     case 'find_text': return `Searching for “${quote(params['query'], 24)}”`
     case 'get_words': return 'Reading the text on the sheet'
@@ -498,6 +511,12 @@ export class RosterStore {
     const guestIn = how.guest === has(a.guestIn) ? a.guestIn
       : how.guest ? [...a.guestIn, file] : a.guestIn.filter((f) => fold(f) !== fold(file))
     if (wrote !== a.wrote || guestIn !== a.guestIn) this.replace({ ...a, wrote, guestIn })
+  }
+
+  /** Offer the person a sheet, in place of any it offered before; null once they went, closed it, or got there themselves. */
+  offerSheet(id: string, offer: SheetOffer | null): void {
+    const a = this.agent(id)
+    if (a !== undefined && (a.offer ?? null) !== offer) this.replace({ ...a, offer })
   }
 
   /** It has stopped for the person's answer. Its next call puts it back to work. */

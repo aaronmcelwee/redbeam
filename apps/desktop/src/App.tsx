@@ -26,6 +26,7 @@ import {
 import { bridgeHosts, UNNAMED_CALL, useBridgeListener } from './bridge/useBridgeRequests.js'
 import { BridgeRouter } from './agents/router.js'
 import { roster } from './agents/roster.js'
+import { askSheet, SheetOffers } from './agents/SheetOffers.js'
 import { AgentsOnStart, type AgentTabItem } from './agents/AgentTabs.js'
 import { sleepers, type LiveUse } from './agents/live.js'
 import { APP_VERSION } from './update/updates.js'
@@ -665,6 +666,9 @@ export default function App() {
           />
           {/* Agents at work while the person has nothing open: their tabs, to look in on. */}
           <AgentsOnStart tabs={tabList} onSelect={stable.onSelect} onClose={stable.onClose} />
+          <div className="sheetnotices onstart">
+            <SheetOffers tabs={tabList} at={null} onGo={(file, page) => { askSheet(file, page); stable.onSelect(file) }} />
+          </div>
         </>
       )}
       <WhatsNewHost auto={identity.role !== 'context'} />

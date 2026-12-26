@@ -204,6 +204,7 @@ import { compareHatches, hatchSignature, legendRows } from './search/hatch.js'
 import { keepingFocus } from './agents/focusGuard.js'
 import { AgentCursors, type AgentCursorsHandle } from './agents/AgentCursors.js'
 import { type AgentTabItem, tabMarks, useAgents } from './agents/AgentTabs.js'
+import { askSheet, SheetOffers, takeSheet } from './agents/SheetOffers.js'
 import { AgentsDock, AgentSummary, askLookIn, peekMarks, showAgentsDock, takeLookIn } from './agents/AgentsPane.js'
 import { samePath } from './lightTabs.js'
 import { SettingsPanel } from './settings/SettingsPanel.js'
@@ -2174,6 +2175,14 @@ export default function Workspace({
     if (want < 0 || want >= pageCount) return
     viewerRef.current?.loadPage(want)
   }, [pageCount, pageIndex, projectPath, initialDocumentPath])
+
+  // The person pressed Go on a session's offer of a sheet in this PDF (agents/SheetOffers.tsx). After the
+  // remembered sheet above, so a PDF that had to be read again still ends on the sheet they asked for.
+  useEffect(() => {
+    if (!showing || pageCount === 0 || quickView === undefined) return
+    const want = takeSheet(quickView.file)
+    if (want !== undefined && want < pageCount) viewerRef.current?.loadPage(want)
+  }, [showing, pageCount, quickView?.file])
 
   /** Remember where we are, so the next launch starts here. */
   useEffect(() => {
@@ -7970,6 +7979,24 @@ export default function Workspace({
           // Waits for the sheet: a write right after must land on it (P1-2).
           await showPageForAgent(n)
           return { page: n, sheet: sheetLabelFor(n) }
+        }
+        /*
+         * Offer the person a sheet (#301). Nothing on their screen moves: the
+         * window shows the offer (agents/router.ts keeps it, SheetOffers.tsx
+         * draws it) and their click on Go is what turns the page.
+         */
+        case 'show_sheet': {
+          if (agentCtxRef.current.agent === null) return { error: 'show_sheet is for an AI session; start one with redbeam_start_session' }
+          let n = Number(params['page'] ?? NaN)
+          if (typeof params['sheet'] === 'string' && params['page'] === undefined) {
+            const at = pageForSheet(sheetGroups.flatMap((g) => g.rows), params['sheet'])
+            if (at === null) return { error: `no single sheet is called ${params['sheet']} in this document; list_sheets has every sheet` }
+            n = at
+          }
+          if (!Number.isInteger(n) || n < 0 || n >= pageCount) return { error: `page ${params['page']} out of range (0..${pageCount - 1})` }
+          const about = { page: n, sheet: sheetLabelFor(n), title: sheetTitleFor(n) }
+          if (showingRef.current && pageIndexRef.current === n) return { ...about, alreadyShowing: true, note: 'The person already has this sheet on screen.' }
+          return { ...about, offered: true, note: 'The person sees your offer with a Go button. Nothing on their screen moved, and nothing will until they press it. Do not wait for it.' }
         }
         /*
          * The sheet index, as the sheet list shows it: number and title per
@@ -15020,7 +15047,19 @@ export default function Workspace({
         */}
         {railPanel !== null && <ColumnGrip side="left" onDrag={(x) => setPaneW(clampPane(x))} onReset={() => setPaneW(SIDEBAR_DEFAULT)} />}
         {workOpen && <ColumnGrip side="right" onDrag={(x) => setWorkW(clampWork(window.innerWidth - x))} onReset={() => setWorkW(SIDEBAR_DEFAULT)} />}
-        <StatusToast text={statusEntry.text} at={statusEntry.at} />
+        <div className="sheetnotices">
+          {light && lightTabs !== undefined && quickView !== undefined && showing && (
+            <SheetOffers
+              tabs={lightTabs.list} at={{ file: quickView.file, page: pageIndex }}
+              onGo={(file, target) => {
+                if (samePath(file, quickView.file)) { goToPage(target); return }
+                askSheet(file, target)
+                lightTabs.onSelect(file)
+              }}
+            />
+          )}
+          <StatusToast text={statusEntry.text} at={statusEntry.at} />
+        </div>
         {/* The setting promised a readout; this is the readout. */}
         {prefs['performance.showBudgets'] === true && <PerfReadout registry={perfRef.current} />}
         {activeDocId === null && scan === 'done' && (

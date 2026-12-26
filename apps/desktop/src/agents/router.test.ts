@@ -360,6 +360,54 @@ describe('what an agent is told about the window', () => {
   })
 })
 
+describe('offering the person a sheet (#301)', () => {
+  const SET = 'C:\\Jobs\\Tower.pdf'
+  const OTHER = 'C:\\Jobs\\Annex.pdf'
+  const offering = async () => {
+    const it = world()
+    for (const path of [SET, OTHER]) await it.call(A, 'open_file', { path, wait: true })
+    for (const file of [SET, OTHER]) {
+      const host = it.w.hosts.get(file.toLowerCase())!
+      const invoke = host.invoke
+      host.invoke = async (name, params, ctx) => {
+        if (name !== 'show_sheet') return invoke(name, params, ctx)
+        if (Number(params['page']) > 11) return { error: 'page out of range' }
+        return { page: Number(params['page']), sheet: `A6.0${params['page']}`, title: 'RCP', ...(params['page'] === 9 ? { alreadyShowing: true } : { offered: true }) }
+      }
+    }
+    return it
+  }
+
+  it('keeps one offer per session, the newest, and moves nothing', async () => {
+    const { w, act } = await offering()
+    await act(A, 'show_sheet', { file: SET, page: 1 })
+    expect(w.roster.agent('a')!.offer).toEqual({ file: SET, page: 1, sheet: 'A6.01', title: 'RCP' })
+    await act(A, 'show_sheet', { file: OTHER, page: 2 })
+    expect(w.roster.agent('a')!.offer).toMatchObject({ file: OTHER, page: 2 })
+    expect(w.showing).toBe(MINE)
+    // A refused one leaves the last standing; one for the sheet already on screen is no offer.
+    await act(A, 'show_sheet', { file: OTHER, page: 40 })
+    expect(w.roster.agent('a')!.offer).toMatchObject({ file: OTHER, page: 2 })
+    await act(A, 'show_sheet', { file: OTHER, page: 9 })
+    expect(w.roster.agent('a')!.offer).toBeNull()
+  })
+
+  it('asks which PDF when the session has two open', async () => {
+    const { w, act } = await offering()
+    await act(A, 'list_scopes', { file: SET })
+    await act(A, 'list_scopes', { file: OTHER })
+    expect(await act(A, 'show_sheet', { page: 1 })).toMatchObject({ error: expect.stringMatching(/pass `file`/) })
+    expect(w.roster.agent('a')!.offer ?? null).toBeNull()
+  })
+
+  it('leaves the PDF of a standing offer open when the session ends, and the offer with it', async () => {
+    const { w, act } = await offering()
+    await act(A, 'show_sheet', { file: SET, page: 1 })
+    expect(await act(A, 'end_session')).toMatchObject({ handedBack: [SET], closed: [OTHER] })
+    expect(w.roster.agent('a')).toMatchObject({ state: 'gone', offer: { file: SET, page: 1 } })
+  })
+})
+
 describe('how a session ends', () => {
   const TAKEOFF = 'C:\\Jobs\\Nokia - BLIND TAKEOFF.pdf'
   const SPEC = 'C:\\Jobs\\Nokia - Manual.pdf'

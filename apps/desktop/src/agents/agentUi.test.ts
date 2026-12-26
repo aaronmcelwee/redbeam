@@ -102,6 +102,13 @@ describe('agent tab groups', () => {
  * the app." These hold the places that promise to their code.
  */
 describe('agents and the keyboard', () => {
+  it('turns the page for an offer only from the person\'s click, and takes no focus', () => {
+    const src = readFileSync(fileURLToPath(new URL('./SheetOffers.tsx', import.meta.url)), 'utf8')
+    expect(src).not.toMatch(/autoFocus|\.focus\(/)
+    expect(src).toMatch(/data-sheet-notice=""/)
+    expect(src.match(/onGo\(/g)).toHaveLength(1)
+    expect(src).toMatch(/onClick=\{\(\) => \{[^}]*onGo\(/)
+  })
   const read = (name: string) => readFileSync(fileURLToPath(new URL(name, import.meta.url)), 'utf8')
   it('keeps the cursor layer out of the pointer\'s and the keyboard\'s way', () => {
     const css = read('./agents.css')

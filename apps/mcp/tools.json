@@ -145,7 +145,8 @@
     "redbeam_verify_scale": "invoke_ui_action",
     "redbeam_edge_details": "invoke_ui_action",
     "redbeam_trace_from_tag": "invoke_ui_action",
-    "redbeam_give_tags": "invoke_ui_action"
+    "redbeam_give_tags": "invoke_ui_action",
+    "redbeam_show_sheet": "invoke_ui_action"
   },
   "actionOf": {
     "redbeam_get_bom": "get_bom",
@@ -240,7 +241,8 @@
     "redbeam_verify_scale": "verify_scale",
     "redbeam_edge_details": "edge_details",
     "redbeam_trace_from_tag": "trace_from_tag",
-    "redbeam_give_tags": "give_tags"
+    "redbeam_give_tags": "give_tags",
+    "redbeam_show_sheet": "show_sheet"
   },
   "tools": [
     {
@@ -1988,6 +1990,31 @@
       }
     },
     {
+      "name": "redbeam_show_sheet",
+      "description": "Offer the PERSON a sheet, when they ask to be shown one. They see your name, the sheet and a Go button; their screen moves only if they press it, opening the PDF's tab if needed. One offer at a time: a new one replaces your last. For your own reading use redbeam_go_to_page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "integer",
+            "description": "ZERO-based page."
+          },
+          "sheet": {
+            "type": "string",
+            "description": "Instead of page: the sheet number as printed, e.g. \"A4.0\"."
+          },
+          "file": {
+            "type": "string",
+            "description": "Optional on every call: the PDF this call is about, as a full path, file name or document id. REDBEAM keeps several PDFs open at once and the call goes to this one, whichever the person is looking at. Leave it out and the call goes to the PDF you opened or named last, so name it whenever you work in more than one. Every result names the file it acted on."
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false
+      }
+    },
+    {
       "name": "redbeam_set_layout_preview",
       "description": "The layout preview on screen is the person's to turn on; this does not change it. redbeam_get_piece_list and redbeam_get_bom give you the layout's pieces.",
       "inputSchema": {
@@ -3543,6 +3570,7 @@
               "set_tool",
               "set_active_scope",
               "go_to_page",
+              "show_sheet",
               "set_layout_preview",
               "open_panel",
               "get_scale_presets",
