@@ -114,6 +114,15 @@ export interface LineFilter {
   /** length (longest first), x (left to right), y (top to bottom). */
   sort?: 'length' | 'x' | 'y'
   limit?: number
+  /**
+   * Join pieces shorter than `minLengthPoints` that touch end to end on one
+   * line, and judge the joined line by its length. Some exporters draw one
+   * line as a row of short pieces, and a length filter then dropped every one
+   * (#161). Pieces already long enough are left as drawn. The box is what was
+   * read: a joined line that reaches past it is marked `cut`, since its
+   * further pieces were not all read.
+   */
+  joinPieces?: { x0: number; y0: number; x1: number; y1: number }
 }
 
 /**
@@ -143,6 +152,7 @@ export function linesFromSegments(
     y0: Math.min(opts.clipTo.y0, opts.clipTo.y1), y1: Math.max(opts.clipTo.y0, opts.clipTo.y1),
   }
   const all: Line[] = []
+  const pieces: Line[] = []
   for (let i = 0; i + 3 < flat.length; i += 4) {
     let x1 = flat[i]!, y1 = flat[i + 1]!, x2 = flat[i + 2]!, y2 = flat[i + 3]!
     let cut = false
@@ -166,7 +176,8 @@ export function linesFromSegments(
     }
     const dx = (x2 - x1) * page.width, dy = (y2 - y1) * page.height
     const len = Math.hypot(dx, dy)
-    if (len < min || len > max) continue
+    const piece = len < min && opts.joinPieces !== undefined && len > 0
+    if ((len < min && !piece) || len > max) continue
     if (!inBox(x1, y1) || !inBox(x2, y2)) continue
     let angle = (Math.atan2(dy, dx) * 180) / Math.PI
     if (angle < 0) angle += 180
@@ -180,7 +191,16 @@ export function linesFromSegments(
     // Reading order: left end first; for a near-vertical line, top end first.
     const vertical = Math.abs(angle - 90) <= 45
     if (vertical ? y2 < y1 : x2 < x1) { [x1, x2] = [x2, x1]; [y1, y2] = [y2, y1] }
-    all.push({ x1, y1, x2, y2, lengthPoints: len, lengthFeet: null, angle, ...(cut ? { cut: true as const } : {}) })
+    ;(piece ? pieces : all).push({ x1, y1, x2, y2, lengthPoints: len, lengthFeet: null, angle, ...(cut ? { cut: true as const } : {}) })
+  }
+  if (opts.joinPieces !== undefined) {
+    const b = opts.joinPieces
+    const past = (x: number, y: number) => x < b.x0 - 1e-6 || x > b.x1 + 1e-6 || y < b.y0 - 1e-6 || y > b.y1 + 1e-6
+    for (const l of joinTouching(pieces, page)) {
+      if (l.lengthPoints < min || l.lengthPoints > max) continue
+      if (past(l.x1, l.y1) || past(l.x2, l.y2)) l.cut = true
+      all.push(l)
+    }
   }
   let duplicatesRemoved = 0
   let kept = all
@@ -219,6 +239,72 @@ export function linesFromSegments(
     ...(l.cut === true ? { cut: true as const } : {}),
   }))
   return { lines, total: kept.length, duplicatesRemoved }
+}
+
+/**
+ * Lines made of pieces that touch end to end and stay on one straight line.
+ * Pieces come in reading order (left or top end first), so each line is grown
+ * forward from a piece nothing leads into. A curve's chords leave the
+ * straight and are not joined. Only joined lines are returned.
+ */
+function joinTouching(pieces: readonly Line[], page: { width: number; height: number }): Line[] {
+  const TOUCH = 0.3, STRAIGHT = 0.2, TURN = 3
+  const P = pieces.map((l) => ({ x1: l.x1 * page.width, y1: l.y1 * page.height, x2: l.x2 * page.width, y2: l.y2 * page.height, cut: l.cut === true }))
+  const cell = (v: number) => Math.floor(v / TOUCH)
+  const starts = new Map<string, number[]>()
+  P.forEach((p, i) => { const k = `${cell(p.x1)},${cell(p.y1)}`; const b = starts.get(k); if (b) b.push(i); else starts.set(k, [i]) })
+  const after = (i: number): number[] => {
+    const p = P[i]!, out: number[] = []
+    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+      for (const j of starts.get(`${cell(p.x2) + ox},${cell(p.y2) + oy}`) ?? []) {
+        if (j === i || Math.hypot(P[j]!.x1 - p.x2, P[j]!.y1 - p.y2) > TOUCH) continue
+        const d = Math.abs(pieces[i]!.angle - pieces[j]!.angle)
+        if (Math.min(d, 180 - d) <= TURN) out.push(j)
+      }
+    }
+    return out
+  }
+  const next = P.map((_, i) => after(i))
+  const led = new Uint8Array(P.length)
+  for (const n of next) for (const j of n) led[j] = 1
+  const used = new Uint8Array(P.length)
+  const out: Line[] = []
+  const grow = (from: number) => {
+    let start = from
+    while (start >= 0 && !used[start]) {
+      const a = P[start]!
+      used[start] = 1
+      let end = start, count = 1, cut = a.cut, then = -1
+      // The directions from the start that pass within STRAIGHT of every joint so far, about the first joint's.
+      let base = 0, lo = -Infinity, hi = Infinity
+      for (;;) {
+        const e = P[end]!
+        const j = next[end]!.find((k) => !used[k])
+        if (j === undefined) break
+        const b = P[j]!, jx = e.x2 - a.x1, jy = e.y2 - a.y1, r = Math.hypot(jx, jy)
+        if (count === 1) base = Math.atan2(jy, jx)
+        const turn = (x: number, y: number) => { const d = Math.atan2(y, x) - base; return d > Math.PI ? d - 2 * Math.PI : d < -Math.PI ? d + 2 * Math.PI : d }
+        if (r > STRAIGHT) {
+          const t = turn(jx, jy), w = Math.asin(STRAIGHT / r)
+          lo = Math.max(lo, t - w); hi = Math.min(hi, t + w)
+        }
+        const to = turn(b.x2 - a.x1, b.y2 - a.y1)
+        if (to < lo || to > hi) { then = j; break }
+        used[j] = 1; end = j; count++; cut ||= b.cut
+      }
+      if (count > 1) {
+        const e = P[end]!, dx = e.x2 - a.x1, dy = e.y2 - a.y1
+        let angle = (Math.atan2(dy, dx) * 180) / Math.PI
+        if (angle < 0) angle += 180
+        if (angle >= 180) angle -= 180
+        out.push({ x1: a.x1 / page.width, y1: a.y1 / page.height, x2: e.x2 / page.width, y2: e.y2 / page.height, lengthPoints: Math.hypot(dx, dy), lengthFeet: null, angle, ...(cut ? { cut: true as const } : {}) })
+      }
+      start = then
+    }
+  }
+  P.forEach((_, i) => { if (!led[i]) grow(i) })
+  P.forEach((_, i) => grow(i))
+  return out
 }
 
 export interface DetectedPattern {

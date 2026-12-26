@@ -17,6 +17,8 @@
  * - Strokes off the tile grid's two directions in the grid's own pen: a
  *   projector's sight lines or a diffuser's X across the tiles (Metcon
  *   training room 134). Chords of a drawn arc are kept.
+ * - Centre lines that run right through: a building grid line through a column
+ *   wrap or a room cut the outline in half (#157). Not in the pipeline.
  *
  * The pipeline puts a leaf back only when it stands inside the room; leaving
  * the stroke out of the trace does the same, and a leaf swinging into the next
@@ -146,19 +148,119 @@ export function offGrid(segs: readonly Stroke[]): number[] {
   return out
 }
 
-export interface SymbolsLeftOut { keep: Uint8Array; leaves: number; fills: number; offGrid: number }
+/** Points: the longest dash of a centre line drawn as separate pieces. */
+const DASH_MAX_PT = 100
+/** Points: how far a dash may sit off the line it belongs to (a filled dash is as wide as its pen). */
+const DASH_OFF_PT = 1.2
+
+/**
+ * Centre lines drawn as separate dashes: long, short, long, short on one line
+ * with even gaps, at least three of each. Exporters that explode line types
+ * leave no dash pattern on the pen, only the pieces.
+ */
+function chainsOfPieces(segs: readonly Stroke[]): Array<{ line: Stroke; strokes: number[] }> {
+  const idx = segs.map((_, i) => i).filter((i) => { const L = len(segs[i]!); return L >= 1 && L <= DASH_MAX_PT })
+  const ss = idx.map((i) => segs[i]!), B = new Buckets(ss, 12)
+  const used = new Uint8Array(ss.length)
+  const out: Array<{ line: Stroke; strokes: number[] }> = []
+  ss.forEach((a, k) => {
+    const L = len(a)
+    if (used[k] || L < 6) return                                      // start on a long dash: a short one is too short to aim by
+    const ux = (a.x2 - a.x1) / L, uy = (a.y2 - a.y1) / L
+    const at = (x: number, y: number) => ({ s: (x - a.x1) * ux + (y - a.y1) * uy, off: Math.abs((x - a.x1) * uy - (y - a.y1) * ux) })
+    const span = (j: number): [number, number] | null => {
+      const p = at(ss[j]!.x1, ss[j]!.y1), q = at(ss[j]!.x2, ss[j]!.y2)
+      return p.off > DASH_OFF_PT || q.off > DASH_OFF_PT || Math.abs(p.s - q.s) < 1 ? null : [Math.min(p.s, q.s), Math.max(p.s, q.s)]
+    }
+    const reach = L * 0.75                                            // a gap is well under the long dash
+    // The dashes from this one on, one way (dir 1) or the other (dir -1), each with the strokes that draw it.
+    const walk = (dir: 1 | -1) => {
+      const dashes: Array<{ from: number; to: number; strokes: number[] }> = []
+      let edge = dir === 1 ? L : 0
+      for (;;) {
+        const q = edge + dir * reach
+        const next = B.near({ x1: a.x1 + edge * ux, y1: a.y1 + edge * uy, x2: a.x1 + q * ux, y2: a.y1 + q * uy }, DASH_OFF_PT)
+          .flatMap((j) => { const sp = span(j); return sp === null ? [] : [{ j, near: dir === 1 ? sp[0] : -sp[1], far: dir === 1 ? sp[1] : -sp[0] }] })
+          .filter((n) => n.near > dir * edge + 0.3 && n.near <= dir * edge + reach)
+          .sort((m, n) => m.near - n.near)
+        const first = next[0]
+        if (first === undefined) return dashes
+        const same = next.filter((n) => n.near - first.near < 0.3)    // a filled dash has two long sides
+        const far = Math.max(...same.map((n) => n.far))
+        dashes.push(dir === 1 ? { from: first.near, to: far, strokes: same.map((n) => n.j) } : { from: -far, to: -first.near, strokes: same.map((n) => n.j) })
+        edge = dir * far
+      }
+    }
+    const own = B.near(a, DASH_OFF_PT).filter((j) => { const sp = span(j); return sp !== null && Math.abs(sp[0]) < 0.3 && Math.abs(sp[1] - L) < 0.3 })
+    const all = [...walk(-1).reverse(), { from: 0, to: L, strokes: own }, ...walk(1)]
+    // The first and last dash may be cut short where the line ends.
+    const inner = all.slice(1, -1)
+    if (inner.length < 5) return
+    const size = inner.map((d) => d.to - d.from), gaps = all.slice(1).map((d, i) => d.from - all[i]!.to)
+    const even = size.filter((_, i) => i % 2 === 0), odd = size.filter((_, i) => i % 2 === 1)
+    const alike = (xs: number[]) => Math.max(...xs) - Math.min(...xs) <= Math.max(0.6, 0.15 * Math.max(...xs))
+    if (!alike(even) || !alike(odd) || !alike(gaps)) return
+    const big = Math.max(even[0]!, odd[0]!), small = Math.min(even[0]!, odd[0]!)
+    if (big < 2.5 * small) return                                     // plain dashes: a hidden or overhead edge
+    const s0 = all[0]!.from, s1 = all.at(-1)!.to
+    for (const d of all) for (const j of d.strokes) used[j] = 1
+    out.push({
+      line: { x1: a.x1 + s0 * ux, y1: a.y1 + s0 * uy, x2: a.x1 + s1 * ux, y2: a.y1 + s1 * uy },
+      strokes: all.flatMap((d) => d.strokes.map((j) => idx[j]!)),
+    })
+  })
+  return out
+}
+
+/**
+ * Centre lines that run right through what they cross: in past one drawn line
+ * and out past another. That is a building grid line or an axis, never the
+ * edge of a ceiling. One that stops at the walls is kept, since it may be
+ * drawn as a limit, and so are plain dashes (a soffit's hidden edge).
+ * `chain` says which strokes have a centre-line pen; ones drawn as separate
+ * pieces are found by their rhythm.
+ */
+export function throughCentreLines(segs: readonly Stroke[], fpp: number, chain?: ArrayLike<number | boolean>): Array<{ strokes: number[] }> {
+  const lines = chainsOfPieces(chain ? segs.map((s, i) => (chain[i] ? { ...s, x2: s.x1, y2: s.y1 } : s)) : segs)
+  if (chain) segs.forEach((s, i) => { if (chain[i] && len(s) > 0) lines.push({ line: s, strokes: [i] }) })
+  if (lines.length === 0) return []
+  const ours = new Set(lines.flatMap((l) => l.strokes))
+  const solid = segs.filter((s, i) => !ours.has(i) && len(s) * fpp >= 1)
+  const past = 0.5 / fpp
+  return lines.filter(({ line }) => {
+    const L = len(line)
+    if (L < 2 * past) return false
+    const ux = (line.x2 - line.x1) / L, uy = (line.y2 - line.y1) / L
+    let lo = Infinity, hi = -Infinity
+    for (const s of solid) {
+      if (!segsCross(line, s)) continue
+      const o1 = (s.x1 - line.x1) * uy - (s.y1 - line.y1) * ux, o2 = (s.x2 - line.x1) * uy - (s.y2 - line.y1) * ux
+      const t = o1 / (o1 - o2)
+      const at = (s.x1 + t * (s.x2 - s.x1) - line.x1) * ux + (s.y1 + t * (s.y2 - s.y1) - line.y1) * uy
+      if (at < past || at > L - past) continue
+      if (at < lo) lo = at
+      if (at > hi) hi = at
+    }
+    return hi - lo >= 1 / fpp                                         // two crossings a foot apart: more than one wall's two faces
+  }).map(({ strokes }) => ({ strokes }))
+}
+
+export interface SymbolsLeftOut { keep: Uint8Array; leaves: number; fills: number; offGrid: number; gridLines: number }
 
 /**
  * Which strokes a room trace should see: door leaves and hatched fills left
  * out, and (given the tile grid's pen) strokes in that pen across the grid,
- * except a drawn arc's chords. `pens` is each stroke's width when known.
+ * except a drawn arc's chords, and centre lines that run right through.
+ * `widths` is each stroke's width when known, `chain` which have a centre-line pen.
  */
-export function withoutSymbols(segs: readonly Stroke[], fpp: number, opts: { widths?: ArrayLike<number>; gridPen?: number | null } = {}): SymbolsLeftOut {
+export function withoutSymbols(segs: readonly Stroke[], fpp: number, opts: { widths?: ArrayLike<number>; gridPen?: number | null; chain?: ArrayLike<number | boolean> } = {}): SymbolsLeftOut {
   const keep = new Uint8Array(segs.length).fill(1)
   const leaves = doorLeaves(segs, fpp)
   for (const i of leaves) keep[i] = 0
   const fills = hatchedFills(segs, fpp)
   for (const f of fills) for (const i of f.strokes) keep[i] = 0
+  const through = throughCentreLines(segs, fpp, opts.chain)
+  for (const l of through) for (const i of l.strokes) keep[i] = 0
   let off = 0
   if (opts.widths && opts.gridPen != null) {
     const pen = segs.map((_, i) => i).filter((i) => Math.abs(opts.widths![i]! - opts.gridPen!) < 0.02)
@@ -174,5 +276,5 @@ export function withoutSymbols(segs: readonly Stroke[], fpp: number, opts: { wid
       }
     }
   }
-  return { keep, leaves: leaves.length, fills: fills.length, offGrid: off }
+  return { keep, leaves: leaves.length, fills: fills.length, offGrid: off, gridLines: through.length }
 }

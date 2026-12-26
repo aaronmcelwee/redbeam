@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.189 — 2026-12-26
+
+### Agents
+
+- **A grid line no longer cuts a traced area in half.** When a building grid line (long dash, short dash) ran through a column wrap or a room, `redbeam_trace_area` stopped at it and returned the part on one side. Grid lines that run right through are now left out of the trace and counted under `symbolsLeftOut.gridLines`. Plain dashed lines still count as edges, and so does a centre line that stops at the walls. `symbols: false` keeps everything.
+- **Lines drawn in short pieces are found.** Some CAD exports draw one line as a row of short pieces. Asked for lines over a length, `redbeam_get_lines` dropped every piece and answered with none. Pieces that touch end to end on one straight line are now measured as one.
+
 ## 0.3.188 — 2026-12-25
 
 ### Agents
