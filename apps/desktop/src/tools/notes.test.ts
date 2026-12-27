@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { pointInPolygon } from '@redbeam/domain'
 import {
   boxRing, cloudOutline, defaultNoteContent, emptyNoteDraft, hitTestNote, noteBack, noteDown, noteFinish,
-  leaderTextSize, noteMove, noteUp, parseNoteContent, simplifyStroke, wrapLines, type NoteLike,
+  TEXT_LEADING, TEXT_PAD_PT, leaderTextSize, noteMove, noteUp, parseNoteContent, simplifyStroke, textPadTop, wrapLines, type NoteLike,
 } from './notes.js'
 
 const view = { zoom: 1, ox: 0, oy: 0, vw: 100, vh: 100 }
@@ -128,5 +128,22 @@ describe('text wrap', () => {
   })
   it('simplify keeps the ends', () => {
     expect(simplifyStroke([{ x: 0, y: 0 }], 1)).toEqual([{ x: 0, y: 0 }])
+  })
+})
+
+describe('the space above a text box\'s first line', () => {
+  it('is the full padding where the box has room for it', () => {
+    expect(textPadTop(12 * TEXT_LEADING + 2 * TEXT_PAD_PT, 1, 12)).toBeCloseTo(TEXT_PAD_PT)
+    expect(textPadTop(200, 2, 12)).toBe(TEXT_PAD_PT)
+  })
+
+  it('gives way in a short box, so the line fits (#228: 6.5 pt text in a 10 pt row)', () => {
+    const pad = textPadTop(10, 1, 6.5)
+    expect(pad).toBeGreaterThan(0)
+    expect(pad + 6.5 * TEXT_LEADING).toBeLessThanOrEqual(10)
+  })
+
+  it('is nothing, never negative, in a box shorter than its lines', () => {
+    expect(textPadTop(10, 3, 12)).toBe(0)
   })
 })

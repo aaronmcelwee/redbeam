@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.191 — 2026-12-27
+
+### Markups
+
+- **Text in a short text box is no longer cut off.** In a box about as tall as its text, such as a note placed in a table row, the text sat at the bottom and lost the tails of letters like g and y. The space above the text now shrinks to fit the box, on the sheet and in the saved PDF. Boxes with room for their text look the same as before (#228).
+
 ## 0.3.190 — 2026-12-26
 
 ### Agents
