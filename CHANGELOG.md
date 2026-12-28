@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.193 — 2026-12-28
+
+### Agents
+
+- **A clean copy keeps the drawing's own text.** Some AutoCAD exports store tags, scales and sheet numbers as comments. `redbeam_save_copy` with `withoutEmbeddedMarkups` took those out along with people's markups, so search and the scale reader could no longer find them in the copy. AutoCAD's own text now stays. Everyone else's markups are still left out (#213).
+
 ## 0.3.192 — 2026-12-28
 
 ### Agents
