@@ -93,7 +93,11 @@ export function gridBubbles(segs: ReadonlyArray<{ x1: number; y1: number; x2: nu
 function lowerBound(a: number[], v: number) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m]! < v) lo = m + 1; else hi = m } return lo }
 function upperBound(a: number[], v: number) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m]! <= v) lo = m + 1; else hi = m } return lo }
 
-export interface GridPair { a: string; b: string; written: string; inchesPerPoint: number }
+export interface GridPair {
+  a: string; b: string; written: string; inchesPerPoint: number
+  /** The way the dimension runs on the page: 'x' across it, 'y' up it. */
+  axis?: 'x' | 'y'
+}
 
 /**
  * Each pair of neighbouring grid bubbles with the dimension the architect wrote
@@ -127,7 +131,7 @@ export function checkedPairs(grids: readonly GridBubble[], words: readonly Sheet
           if (!v) continue
           const cx = (t.x0 + t.x1) / 2, cy = (t.y0 + t.y1) / 2
           const [along, off] = ax === 'x' ? [cx, cy] : [cy, cx]
-          if (Math.abs(along - (pa + pb) / 2) < 0.1 * gap && Math.abs(off - across) < 200) out.push({ a: a.label, b: b.label, written: t.text.trim(), inchesPerPoint: v / gap })
+          if (Math.abs(along - (pa + pb) / 2) < 0.1 * gap && Math.abs(off - across) < 200) out.push({ a: a.label, b: b.label, written: t.text.trim(), inchesPerPoint: v / gap, axis: ax })
         }
       }
     }
@@ -157,6 +161,29 @@ export function gridScale(pairs: readonly GridPair[]): { inchesPerPoint: number;
     if (agree.length > best.length || (agree.length === best.length && Math.abs(k / mid - 1) < Math.abs(bestAt / mid - 1))) { best = agree; bestAt = k }
   }
   return best.length >= 2 ? { inchesPerPoint: best.reduce((s, k) => s + k, 0) / best.length, pairs: best.length } : null
+}
+
+/** Written dimensions round to 1/2" or 5 mm, well under this over a bay; a real stretch is past it. */
+const STRETCH_MIN = 0.005
+/** Past this the two ways are not one plan printed out of proportion: one of them is noise. */
+const STRETCH_MAX = 0.05
+
+/**
+ * The scale across the page and the scale up it, when the grid dimensions say
+ * they differ, else null.
+ *
+ * A PDF printed "fit to page" can be stretched one way (#211: 0.8% between the
+ * two, which walked a 13 1/2" baffle layout 7" off the drawn members over 63').
+ * One scale per sheet cannot be right both ways there, and the average hides
+ * it. Each way needs its own agreeing pair of dimensions, so one misread
+ * number never reports a stretch.
+ */
+export function stretchedScale(pairs: readonly GridPair[]): { x: number; y: number; percent: number } | null {
+  const x = gridScale(pairs.filter((p) => p.axis === 'x')), y = gridScale(pairs.filter((p) => p.axis === 'y'))
+  if (x === null || y === null) return null
+  const off = Math.abs(x.inchesPerPoint / y.inchesPerPoint - 1)
+  if (off < STRETCH_MIN || off > STRETCH_MAX) return null
+  return { x: x.inchesPerPoint, y: y.inchesPerPoint, percent: Math.round(off * 10000) / 100 }
 }
 
 function touches(a: Point, b: Point, regions: readonly Polygon[]): boolean {

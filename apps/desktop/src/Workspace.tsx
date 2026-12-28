@@ -19,7 +19,7 @@ import {
   editableMeasures, measureHelp, readString, unitDisplayText, readBool, alignSeamsOf, cassettePieceList,
   deviceLocations, factoryCutPieces, perimeterTrimLengthFeet, resolveScaleForRings, type FactoryCut,
   checkOutline, type OutlineIssue, SheetLines, checkSides, penSegsFromFlat, solidsFromFlat, ceilingTags, checkTags, scopeCode, givenTagsFrom, textFlattened, GIVEN_TAGS_KEY, type CeilingTag,
-  drawnArcs, snapCurve, simplifyCurves, SIMPLIFY_TOL_IN, DRAWN_ARC_MIN_R_IN, SNAP_TOL_IN, gridBubbles, checkedPairs, gridScale, tileScale, sheetPens, SCALE_TOL, matchPreset, withoutSymbols,
+  drawnArcs, snapCurve, simplifyCurves, SIMPLIFY_TOL_IN, DRAWN_ARC_MIN_R_IN, SNAP_TOL_IN, gridBubbles, checkedPairs, gridScale, stretchedScale, tileScale, sheetPens, SCALE_TOL, matchPreset, withoutSymbols,
   Ink, areaSides, sectionMarks, ownSheet, readDetail, proposeEdges, uncovered, type EdgeMark, type LikeSuggestion, type FoundDetail,
   PATTERN_RECIPE_KEY, PATTERN_FORMAT, checkPatternRecipe, recipeErrorLine, productLabelFor, scopeProductLabel, readPatternRecipe, builtInAsRecipe,
   approvePatternRecipe, approvePatternLayer, removePatternLayer,
@@ -8474,6 +8474,8 @@ export default function Workspace({
           const by = grid !== null ? 'grid dimensions' : tiles !== null ? 'tile grid' : null
           const architect = grid?.inchesPerPoint ?? tiles?.inchesPerPoint ?? null
           const errorPercent = architect === null ? null : off(architect)
+          // A fit-to-page print can be stretched one way; one scale is then right only one way (#211).
+          const stretch = by === 'grid dimensions' ? stretchedScale(pairs) : null
           const wrong = errorPercent !== null && (by === 'tile grid' || Math.abs(errorPercent) > SCALE_TOL * 100)
           return {
             set: set === null ? null : asScale(set),
@@ -8483,6 +8485,12 @@ export default function Workspace({
               .map((q) => ({ between: `${q.a}-${q.b}`, written: q.written, ...asScale(q.inchesPerPoint) })).slice(0, 20),
             ...(by !== null && architect !== null ? { architect: { by, ...asScale(architect), ...(grid ? { pairsAgreeing: grid.pairs } : {}), ...(tiles ? { gaps: tiles.gaps, tileInches: tiles.tileInches } : {}) } } : {}),
             ...(errorPercent !== null ? { errorPercent } : {}),
+            ...(stretch !== null ? {
+              stretched: {
+                percent: stretch.percent, across: asScale(stretch.x), up: asScale(stretch.y),
+                note: `this sheet is printed ${stretch.percent}% out of proportion: lengths across the page and up it need different scales, and one scale is right only one way. Set the scale of the way the members are spaced, and check run lengths against the written dimensions`,
+              },
+            } : {}),
             verdict: by === null && pairs.length > 0 ? `no two of the ${pairs.length} dimension(s) found between bubbles agree within 1% and there is no tile grid in the areas, so no verdict: measure one long written dimension to check the scale by hand`
               : by === null ? 'nothing on this sheet to check the scale against (no grid dimensions between bubbles, no tile grid in the areas)'
               : set === null ? 'no scale set: the architect\'s numbers give the one above'

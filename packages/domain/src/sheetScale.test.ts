@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkedPairs, dimInches, gridBubbles, gridScale, tileScale } from './sheetScale.js'
+import { checkedPairs, dimInches, gridBubbles, gridScale, stretchedScale, tileScale } from './sheetScale.js'
 import type { PenSeg, SheetWord } from './boundary.js'
 
 /** maxxit-submittals pipeline/pdfplan.checked_pairs, grid_scale and tile_scale on the same sheet. */
@@ -66,5 +66,25 @@ describe('sheet scale', () => {
     const grids = [b('A', 100), b('04', 170), b('04', 300), b('B', 375), b('C', 650)]
     const words = [word("10'-0\"", 228, 70, 242, 78), word("30'-0\"", 505, 70, 520, 78)]
     expect(checkedPairs(grids, words).map((p) => `${p.a}-${p.b} ${p.written}`)).toEqual(["A-B 10'-0\"", "B-C 30'-0\""])
+  })
+  it('says when a sheet is stretched one way, and only then (#211)', () => {
+    const at = (axis: 'x' | 'y', inchesPerPoint: number) => ({ a: '1', b: '2', written: '', inchesPerPoint, axis })
+    const across = 0.1347 * 12, up = 0.13366 * 12              // the report's own two readings
+    const s = stretchedScale([at('x', across), at('x', across * 1.001), at('y', up), at('y', up * 0.999)])!
+    expect(s.x).toBeGreaterThan(s.y)
+    expect(s.percent).toBeCloseTo(0.88, 1)
+    expect(stretchedScale([at('x', across), at('x', across), at('y', across * 1.002), at('y', across)])).toBeNull()   // rounding
+    expect(stretchedScale([at('x', across), at('x', across), at('y', up)])).toBeNull()                               // one dimension is not enough
+    expect(stretchedScale([at('x', across), at('x', across), at('y', 0.4), at('y', 0.4)])).toBeNull()                // room numbers that agree
+  })
+  it('reads the two ways off a sheet whose bays are drawn stretched across (#211)', () => {
+    const b = (label: string, axis: 'x' | 'y', x: number, y: number) => ({ label, axis, x, y })
+    // 30' bays: 272.5 pt across the page, 275 pt up it.
+    const grids = [b('A', 'x', 100, 50), b('B', 'x', 372.5, 50), b('C', 'x', 645, 50), b('1', 'y', 40, 120), b('2', 'y', 40, 395), b('3', 'y', 40, 670)]
+    const words = [word("30'-0\"", 229, 70, 244, 78), word("30'-0\"", 501, 70, 516, 78), word("30'-0\"", 55, 253, 70, 261), word("30'-0\"", 55, 528, 70, 536)]
+    const s = stretchedScale(checkedPairs(grids, words))!
+    expect(s.x).toBeCloseTo(360 / 272.5, 9)
+    expect(s.y).toBeCloseTo(360 / 275, 9)
+    expect(s.percent).toBeCloseTo(0.92, 2)
   })
 })
