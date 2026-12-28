@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.192 — 2026-12-28
+
+### Agents
+
+- **The scale check says when a sheet is printed out of proportion.** A PDF printed "fit to page" can be stretched one way, so lengths across the sheet and up it need different scales. One set scale is then right only one way, and a baffle layout drifts off the drawn members. `redbeam_verify_scale` now compares the grid dimensions both ways, and when they differ by 0.5% or more it gives both scales and the difference (#211).
+
 ## 0.3.190 — 2026-12-26
 
 ### Agents
