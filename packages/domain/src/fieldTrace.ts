@@ -37,6 +37,7 @@
  */
 
 import { regionArea, type Point, type Polygon } from './geometry.js'
+import { chainsOfPieces } from './symbols.js'
 import { boundaryRings, drawSegment, simplifyRing } from './trace.js'
 
 export interface FieldFrame { x0: number; y0: number; x1: number; y1: number }
@@ -835,6 +836,54 @@ function panelField(ink: Uint8Array, g: PatternGrid, sgx: number, sgy: number, s
   return { solid, module: [Math.round((mw + 1) * c * 10) / 10, Math.round((mh + 1) * c * 10) / 10], panels }
 }
 
+/**
+ * Building grid lines drawn in the pattern's own direction: centre lines
+ * (long, short, long, short) that run on past the strokes beside them. One
+ * that lies within a stroke gap of the field's edge would be closed into the
+ * field, and carry it on to the wall past it (#229). A hatch that is itself
+ * made of such lines has another beside each one, and keeps them all. Plain
+ * dashes stay: a soffit's hidden edge is drawn that way, and may be the
+ * field's real edge.
+ */
+function gridLineStrokes(
+  segs: Float64Array, nSeg: number, angleDeg: number, gapPoints: number, inFamily: (i: number, a0: number) => boolean,
+  box: { x0: number; y0: number; x1: number; y1: number },
+): Set<number> {
+  const a = (angleDeg * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a)
+  const idx: number[] = []
+  const strokes: Array<{ x1: number; y1: number; x2: number; y2: number }> = []
+  for (let i = 0; i < nSeg; i++) {
+    const x1 = segs[i * 4]!, y1 = segs[i * 4 + 1]!, x2 = segs[i * 4 + 2]!, y2 = segs[i * 4 + 3]!
+    if (Math.max(x1, x2) < box.x0 || Math.min(x1, x2) > box.x1 || Math.max(y1, y2) < box.y0 || Math.min(y1, y2) > box.y1) continue
+    if (!inFamily(i, angleDeg)) continue
+    idx.push(i); strokes.push({ x1, y1, x2, y2 })
+  }
+  const out = new Set<number>()
+  const chains = chainsOfPieces(strokes).map((ch) => {
+    const { x1, y1, x2, y2 } = ch.line
+    const ua = x1 * cos + y1 * sin, ub = x2 * cos + y2 * sin
+    return { u0: Math.min(ua, ub), u1: Math.max(ua, ub), v: (-x1 * sin + y1 * cos - x2 * sin + y2 * cos) / 2, own: new Set(ch.strokes) }
+  })
+  for (const ch of chains) {
+    const beside = (o: { u0: number; u1: number; v: number }, reach: number) =>
+      Math.abs(o.v - ch.v) <= reach && Math.min(o.u1, ch.u1) - Math.max(o.u0, ch.u0) > 0
+    // The same line's pieces past a break are this line, not one beside it.
+    if (chains.some((o) => o !== ch && Math.abs(o.v - ch.v) > 1.5 && beside(o, 2.5 * gapPoints))) continue
+    let lo = Infinity, hi = -Infinity
+    strokes.forEach((s, k) => {
+      if (ch.own.has(k)) return
+      const ua = s.x1 * cos + s.y1 * sin, ub = s.x2 * cos + s.y2 * sin
+      const o = { u0: Math.min(ua, ub), u1: Math.max(ua, ub), v: (-s.x1 * sin + s.y1 * cos - s.x2 * sin + s.y2 * cos) / 2 }
+      if (!beside(o, 1.5 * gapPoints)) return
+      if (o.u0 < lo) lo = o.u0
+      if (o.u1 > hi) hi = o.u1
+    })
+    if (hi < lo || !(ch.u0 < lo - 2 * gapPoints || ch.u1 > hi + 2 * gapPoints)) continue
+    for (const k of ch.own) out.add(idx[k]!)
+  }
+  return out
+}
+
 export function traceField(input: FieldTraceInput): FieldTraceResult {
   const now = input.now ?? defaultNow
   const t0 = now()
@@ -881,13 +930,13 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
     return angleGap((Math.atan2(by - ay, bx - ax) * 180) / Math.PI, a0) <= tol
   }
   /** Draw a direction's strokes that reach `within` into the grid; returns how many. */
-  const drawFamily = (g: PatternGrid, a0: number, within: { x0: number; y0: number; x1: number; y1: number }): { mask: Uint8Array; count: number } => {
+  const drawFamily = (g: PatternGrid, a0: number, within: { x0: number; y0: number; x1: number; y1: number }, without?: Set<number>): { mask: Uint8Array; count: number } => {
     const mask = new Uint8Array(g.w * g.h)
     let count = 0
     for (let i = 0; i < nSeg; i++) {
       const ax = segs[i * 4]!, ay = segs[i * 4 + 1]!, bx = segs[i * 4 + 2]!, by = segs[i * 4 + 3]!
       if (Math.max(ax, bx) < within.x0 || Math.min(ax, bx) > within.x1 || Math.max(ay, by) < within.y0 || Math.min(ay, by) > within.y1) continue
-      if (!inFamily(i, a0)) continue
+      if (!inFamily(i, a0) || without?.has(i)) continue
       if (drawSegment(mask, g.w, g.h, gridX(g, ax, ay), gridY(g, ax, ay), gridX(g, bx, by), gridY(g, bx, by))) count++
     }
     return { mask, count }
@@ -1084,13 +1133,19 @@ export function traceField(input: FieldTraceInput): FieldTraceResult {
   const rOpen = Math.max(ry, Math.round((o.minWidthPoints ?? 10) / (2 * c)))
   diag.bridgePoints = Math.round(2 * ry * c * 100) / 100
 
+  // Grid lines drawn along the pattern are not its strokes (#229).
+  const gridLines = grid === null && angle !== null && source === 'linework'
+    ? gridLineStrokes(segs, nSeg, angle, 2 * rFill * c, inFamily, box) : new Set<number>()
+  const inPattern = (i: number, a0: number): boolean => !gridLines.has(i) && inFamily(i, a0)
+  if (gridLines.size > 0) base = drawFamily(g, angle!, box, gridLines).mask
+
   // ---- 3. solid fields
   const solid = grid !== null ? grid.solid : openXY(closeXY(base, w, h, rx, ry), w, h, rOpen, rOpen)
   for (let i = 0; i < solid.length; i++) solid[i] = solid[i]! & inBox[i]!
   // Edge at the hatch (Coinbase blind test #11): only strokes on the hatch's
   // own spacing hold the field up; a band of wall lines past them goes.
   if (grid === null && o.edge === 'hatch' && angle !== null && source === 'linework') {
-    const lat = hatchMembers(segs, nSeg, angle, inFamily, box, sx, sy, o.strokeSpacingPoints)
+    const lat = hatchMembers(segs, nSeg, angle, inPattern, box, sx, sy, o.strokeSpacingPoints)
     if (lat !== null) {
       const mask = new Uint8Array(w * h)
       for (const i of lat.members) {
