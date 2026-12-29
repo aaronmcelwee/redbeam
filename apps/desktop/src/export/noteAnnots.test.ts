@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { writeFileSync } from 'node:fs'
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFStream, PDFString } from 'pdf-lib'
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFStream, PDFString, decodePDFRawStream, type PDFRawStream } from 'pdf-lib'
 import { embedSheet, isRedbeamNm, readSheetEmbed, type EmbedInput, type EmbedMarkup } from './sheetEmbed.js'
 import { defaultNoteContent, type NoteContent, type NoteShape } from '../tools/noteGeometry.js'
 import { winAnsi } from './noteAnnots.js'
@@ -105,6 +105,20 @@ describe('notes in the PDF', () => {
     const [a] = await annots(out.bytes!)
     const ap = (a!.lookup(PDFName.of('AP')) as PDFDict).lookup(PDFName.of('N')) as PDFStream
     expect(ap.dict.lookup(PDFName.of('Matrix'))?.toString()).toBe('[ 0 1 -1 0 0 0 ]')
+  })
+
+  it('keeps the whole line inside a box as short as a table row (#228)', async () => {
+    const rowPt = 10, fontPt = 6.5
+    const out = await embedSheet(await blank(), input([
+      note('n-row', 'text', box(0.05, 0.05, 0.3, 0.05 + rowPt / 792), { text: 'Typ. gypsum', fontPt }),
+    ]))
+    const [a] = await annots(out.bytes!)
+    const ap = (a!.lookup(PDFName.of('AP')) as PDFDict).lookup(PDFName.of('N')) as PDFRawStream
+    const ops = Buffer.from(decodePDFRawStream(ap).decode()).toString('latin1')
+    const baseline = Number(/1 0 0 1 \S+ (\S+) Tm/.exec(ops)![1])
+    // Helvetica's descenders hang 0.21 em under the baseline; its capitals stand 0.72 em over it.
+    expect(baseline).toBeGreaterThanOrEqual(0.21 * fontPt)
+    expect(baseline + 0.72 * fontPt).toBeLessThanOrEqual(rowPt)
   })
 
   it('writes what Helvetica cannot draw as a question mark', () => {

@@ -12,7 +12,7 @@ import type { Viewport } from '@redbeam/viewer'
 import { normalizedToScreen } from '../draw.js'
 import { EDGE_GRAB_PX, VERTEX_GRAB_PX, type Hit } from '../hit.js'
 import {
-  TEXT_LEADING, TEXT_PAD_PT, arrowBarbs, boxAtTail, boxRing, cloudOutline, cloudRadiusPt, dotRadius,
+  TEXT_LEADING, TEXT_PAD_PT, arrowBarbs, boxAtTail, boxRing, cloudOutline, cloudRadiusPt, dotRadius, textPadTop,
   isBoxShape, isClosedShape, leaderRingIndex, nearestOnRing, parseNoteContent, simplifyStroke, textRingIndex, wrapLines,
   type LineEnd, type NoteContent, type NoteShape,
 } from './noteGeometry.js'
@@ -328,13 +328,14 @@ function drawTextBox(
   const measure = canvasMeasure(ctx, fontPx)
   // A hair of slack, so a box fitted to its longest line keeps that line whole.
   const lines = wrapLines(c.text, Math.max(1, x1 - x0 - 2 * pad + unit), measure)
+  const padTop = textPadTop((y1 - y0) / unit, lines.length, c.fontPt) * unit
   ctx.fillStyle = c.color
   ctx.textBaseline = 'top'
   ctx.save()
   ctx.beginPath()
   ctx.rect(x0, y0, x1 - x0, y1 - y0)
   ctx.clip()
-  lines.forEach((l, i) => ctx.fillText(l, x0 + pad, y0 + pad + i * fontPx * TEXT_LEADING + fontPx * 0.1))
+  lines.forEach((l, i) => ctx.fillText(l, x0 + pad, y0 + padTop + i * fontPx * TEXT_LEADING + fontPx * 0.1))
   ctx.restore()
 }
 

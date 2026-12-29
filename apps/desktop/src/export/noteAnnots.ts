@@ -27,7 +27,7 @@
 import { PDFDict, PDFName, PDFString, StandardFontEmbedder, StandardFonts, type PDFContext, type PDFPage } from 'pdf-lib'
 import {
   TEXT_LEADING, TEXT_PAD_PT, arrowBarbs, cloudOutline, cloudRadiusPt, dotRadius, leaderRingIndex,
-  textRingIndex, wrapLines,
+  textPadTop, textRingIndex, wrapLines,
   type LineEnd, type NoteContent,
 } from '../tools/noteGeometry.js'
 import { pdfText, toPdfColor, toUserSpace, type PageBox } from './pdfMarkup.js'
@@ -172,8 +172,9 @@ export function buildNoteAnnots(
     const fe = font()
     const lines = wrapLines(c.text, Math.max(1, dw - 2 * TEXT_PAD_PT + 1), (s) => fe.widthOfTextAtSize(winAnsi(s), c.fontPt)).map(winAnsi)
     const inset = w / 2
+    const padTop = textPadTop(dh, lines.length, c.fontPt)
     const textOps = lines.flatMap((l, i) => {
-      const y = dh - TEXT_PAD_PT - c.fontPt * (0.87 + i * TEXT_LEADING)
+      const y = dh - padTop - c.fontPt * (0.87 + i * TEXT_LEADING)
       return l === '' ? [] : [`1 0 0 1 ${f(TEXT_PAD_PT)} ${f(y)} Tm`, `${fe.encodeText(l).toString()} Tj`]
     })
     return [

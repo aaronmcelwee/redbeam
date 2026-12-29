@@ -301,6 +301,16 @@ export const TEXT_PAD_PT = 4
 /** Line height as a multiple of the font size. */
 export const TEXT_LEADING = 1.2
 
+/**
+ * The space above a text box's first line, in points: TEXT_PAD_PT where the
+ * box has room for its lines and that padding, less in a shorter one, down to
+ * none. A box sized to a table row (10 pt high for 6.5 pt text) would
+ * otherwise push its line off the bottom and clip it (issue #228).
+ */
+export function textPadTop(heightPt: number, lines: number, fontPt: number): number {
+  return Math.min(TEXT_PAD_PT, Math.max(0, (heightPt - lines * fontPt * TEXT_LEADING) / 2))
+}
+
 /** The widest a leader's text box grows before its text wraps, in points. */
 export const LEADER_TEXT_MAX_PT = 180
 
