@@ -4,6 +4,12 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.195 — 2026-12-29
+
+### Agents
+
+- **Tracing a baffle or plank field no longer takes in a building grid line beside it.** A grid line running the same way as the baffles, less than one spacing past the last of them, was read as one more baffle. The area ran out to the grid line, and sometimes on to the wall past it. `redbeam_trace_field` now leaves out grid lines drawn as long and short dashes. Plain dashed lines still count, since a soffit edge is drawn that way (#229).
+
 ## 0.3.193 — 2026-12-28
 
 ### Agents

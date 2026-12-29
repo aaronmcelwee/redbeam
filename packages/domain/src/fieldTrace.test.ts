@@ -423,6 +423,49 @@ describe('traceField on a panel grid (#287)', () => {
   })
 })
 
+describe('traceField beside a building grid line (#229)', () => {
+  // Baffles 400 long every `step` points, y 200 to 440, and one line in their
+  // direction less than a spacing past the last one.
+  const dashes = (x0: number, x1: number, y: number, pattern: number[]): number[] => {
+    const out: number[] = []
+    for (let x = x0, k = 0; x < x1; x += pattern[k % pattern.length]!, k++) if (k % 2 === 0) out.push(x, y, Math.min(x1, x + pattern[k % pattern.length]!), y)
+    return out
+  }
+  const area = (extra: number[], step: number, edge: 'wall' | 'hatch' = 'wall', pattern?: number[]) => {
+    const segs = [...extra]
+    for (let y = 200; y <= 440; y += step) segs.push(...(pattern ? dashes(300, 700, y, pattern) : [300, y, 700, y]))
+    const r = traceField({
+      segments: norm(segs), page: PAGE, seed: { x: 0.5, y: 0.4 }, frame: { x0: 0, y0: 0, x1: 1, y1: 1 },
+      options: { cellPoints: 0.75, minWidthPoints: 11, fitEdges: true, edge },
+    })
+    if (!r.ok) throw new Error(r.message)
+    return r.fields[0]!.areaPoints2
+  }
+  const CENTRE = [24, 4, 4, 4]
+
+  it('leaves out a centre line that runs on past the baffles', () => {
+    for (const step of [4, 6, 8]) {
+      for (const edge of ['wall', 'hatch'] as const) {
+        for (const off of [0.6, 1]) {
+          const line = dashes(100, 950, 440 + off * step, CENTRE)
+          expect(area(line, step, edge), `${step} ${edge} ${off}`).toBeCloseTo(area([], step, edge), 3)
+        }
+      }
+    }
+  })
+
+  it('does not go on over the grid line to a wall past it', () => {
+    const wall = [280, 451, 720, 451]
+    expect(area([...dashes(100, 950, 445, CENTRE), ...wall], 6)).toBeCloseTo(area([], 6), 3)
+  })
+
+  it('keeps plain dashes, a centre line that ends with the baffles, and a hatch made of centre lines', () => {
+    expect(area(dashes(100, 950, 444, [6, 3]), 6)).toBeGreaterThan(area([], 6) + 1000)
+    expect(area(dashes(300, 700, 444, CENTRE), 6)).toBeGreaterThan(area([], 6) + 1000)
+    expect(area([], 6, 'wall', CENTRE)).toBeGreaterThan(0.97 * 400 * 240)
+  })
+})
+
 describe('holdsCircle', () => {
   it('matches the cell-by-cell meaning on random blobs', () => {
     let seed = 11

@@ -158,7 +158,7 @@ const DASH_OFF_PT = 1.2
  * with even gaps, at least three of each. Exporters that explode line types
  * leave no dash pattern on the pen, only the pieces.
  */
-function chainsOfPieces(segs: readonly Stroke[]): Array<{ line: Stroke; strokes: number[] }> {
+export function chainsOfPieces(segs: readonly Stroke[]): Array<{ line: Stroke; strokes: number[] }> {
   const idx = segs.map((_, i) => i).filter((i) => { const L = len(segs[i]!); return L >= 1 && L <= DASH_MAX_PT })
   const ss = idx.map((i) => segs[i]!), B = new Buckets(ss, 12)
   const used = new Uint8Array(ss.length)
