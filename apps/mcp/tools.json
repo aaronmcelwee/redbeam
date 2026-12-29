@@ -975,7 +975,7 @@
           },
           "withoutEmbeddedMarkups": {
             "type": "boolean",
-            "description": "For save_copy: leave every other app's markups (Bluebeam's, anyone's) out of the copy. Links stay. Default false."
+            "description": "For save_copy: leave every other app's markups (Bluebeam's, anyone's) out of the copy. Links and AutoCAD's own SHX text stay. Default false."
           },
           "file": {
             "type": "string",
@@ -3951,7 +3951,7 @@
           },
           "withoutEmbeddedMarkups": {
             "type": "boolean",
-            "description": "For save_copy: leave every other app's markups (Bluebeam's, anyone's) out of the copy. Links stay. Default false."
+            "description": "For save_copy: leave every other app's markups (Bluebeam's, anyone's) out of the copy. Links and AutoCAD's own SHX text stay. Default false."
           },
           "path": {
             "type": "string",

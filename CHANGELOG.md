@@ -4,11 +4,23 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
-## 0.3.194 — 2026-12-28
+## 0.3.196 — 2026-12-29
 
 ### Markups
 
 - **Text in a short text box is no longer cut off.** In a box about as tall as its text, such as a note placed in a table row, the text sat at the bottom and lost the tails of letters like g and y. The space above the text now shrinks to fit the box, on the sheet and in the saved PDF. Boxes with room for their text look the same as before (#228).
+
+## 0.3.195 — 2026-12-29
+
+### Agents
+
+- **Tracing a baffle or plank field no longer takes in a building grid line beside it.** A grid line running the same way as the baffles, less than one spacing past the last of them, was read as one more baffle. The area ran out to the grid line, and sometimes on to the wall past it. `redbeam_trace_field` now leaves out grid lines drawn as long and short dashes. Plain dashed lines still count, since a soffit edge is drawn that way (#229).
+
+## 0.3.193 — 2026-12-28
+
+### Agents
+
+- **A clean copy keeps the drawing's own text.** Some AutoCAD exports store tags, scales and sheet numbers as comments. `redbeam_save_copy` with `withoutEmbeddedMarkups` took those out along with people's markups, so search and the scale reader could no longer find them in the copy. AutoCAD's own text now stays. Everyone else's markups are still left out (#213).
 
 ## 0.3.192 — 2026-12-28
 

@@ -283,6 +283,24 @@ describe('a working copy without the other markups (round 3 #13)', () => {
     const plain = await embedSheet(revu, input([area('m1'), area('m2')]))
     expect((await pageAnnots(plain.bytes!)).map((a) => str(a, 'NM'))).toContain('DAVE1')
   })
+
+  it('keeps the CAD text AutoCAD stored as comments: it is the drawing (#213)', async () => {
+    const marked = await resaveElsewhere(await blank(false), (doc) => {
+      const page = doc.getPages()[0]!
+      const arr = doc.context.obj([]) as PDFArray
+      const add = (d: Record<string, unknown>) => { const r = doc.context.register(doc.context.obj(d as never)); arr.push(r); return r }
+      const text = add({ Type: 'Annot', Subtype: 'Square', Rect: [10, 10, 60, 20], NM: PDFString.of('SHX1'), T: PDFString.of('AutoCAD SHX Text'), Contents: PDFString.of('MT-02') })
+      add({ Type: 'Annot', Subtype: 'Popup', Rect: [10, 10, 60, 20], NM: PDFString.of('SHX1-POP'), Parent: text })
+      const box = add({ Type: 'Annot', Subtype: 'Square', Rect: [10, 40, 60, 90], NM: PDFString.of('SALES1'), T: PDFString.of('Dave') })
+      add({ Type: 'Annot', Subtype: 'Popup', Rect: [10, 40, 60, 90], NM: PDFString.of('SALES1-POP'), Parent: box })
+      page.node.set(PDFName.of('Annots'), arr)
+    })
+    const copy = await embedSheet(marked, { ...input(), retireForeign: true })
+    const nms = (await pageAnnots(copy.bytes!)).map((a) => str(a, 'NM'))
+    expect(nms).toEqual(expect.arrayContaining(['SHX1', 'SHX1-POP']))
+    expect(nms).not.toContain('SALES1')
+    expect(nms).not.toContain('SALES1-POP')
+  })
 })
 
 describe('sheet names read off the title block', () => {

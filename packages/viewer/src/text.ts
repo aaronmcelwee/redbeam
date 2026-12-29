@@ -281,6 +281,11 @@ export interface TextAnnotation {
  */
 const SHX_TEXT_AUTHOR = /^AutoCAD SHX Text$/i
 
+/** Whether an annotation's /T says it is the drawing's own CAD text, not somebody's markup. */
+export function isShxTextAuthor(author: string): boolean {
+  return SHX_TEXT_AUTHOR.test(author.trim())
+}
+
 /** REDBEAM's own exported markups carry an /NM of "RB" and 14 capitals. */
 const REDBEAM_NM = /^RB[A-Z]{14}$/
 
@@ -301,7 +306,7 @@ export function withAnnotationText(pt: PageText, annots: readonly TextAnnotation
   const runs = [...pt.runs]
   let added = false
   for (const a of annots) {
-    const shx = SHX_TEXT_AUTHOR.test((a.author ?? '').trim())
+    const shx = isShxTextAuthor(a.author ?? '')
     if ((a.subtypeName !== 'FreeText' && !shx) || REDBEAM_NM.test(a.name)) continue
     const lines = a.contents.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter((l) => l !== '')
     if (lines.length === 0) continue

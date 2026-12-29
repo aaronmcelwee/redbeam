@@ -51,6 +51,7 @@ import {
   type PDFContext, type PDFPage,
 } from 'pdf-lib'
 import { areaRegion } from '@redbeam/domain'
+import { isShxTextAuthor } from '@redbeam/viewer/text'
 import { openLazyPdf } from './lazyPdf.js'
 import { incrementalTail, newRefsSince, reserveExistingNumbers, updateBaseOf, type UpdateBase } from './pdfIncremental.js'
 import { sheetOutlineCurrent, writeSheetOutline } from './sheetOutline.js'
@@ -167,7 +168,8 @@ export interface EmbedInput {
    * Take every other app's markup off the sheet (links and form fields stay).
    * For a working copy of someone else's file that should carry only this
    * takeoff (Aaron, 2026-11-24: "I had to strip Dave's markups outside
-   * RedBeam"). Never used on a save to the original.
+   * RedBeam"). AutoCAD's own text kept as comments stays too: it is the
+   * drawing, not a markup (#213). Never used on a save to the original.
    */
   retireForeign?: boolean
   /**
@@ -1473,8 +1475,11 @@ function embedInto(
   const turned = rotationsToWrite(doc.getPages(), input.pageRotations)
   const retire = new Set(input.retire ?? [])
   const KEEP_SUBTYPES = new Set(['Link', 'Widget'])
+  const cadText = (a: PDFDict): boolean => isShxTextAuthor(textOf(a, 'T'))
   const foreignMarkup = (a: PDFDict): boolean => {
-    if (input.retireForeign !== true || isOurs(a)) return false
+    if (input.retireForeign !== true || isOurs(a) || cadText(a)) return false
+    const parent = a.lookup(PDFName.of('Parent'))
+    if (subtypeOf(a) === 'Popup' && parent instanceof PDFDict && cadText(parent)) return false
     const st = a.lookup(PDFName.of('Subtype'))
     return !(st instanceof PDFName && KEEP_SUBTYPES.has(st.decodeText()))
   }
