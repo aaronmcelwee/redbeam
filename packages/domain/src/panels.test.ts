@@ -376,6 +376,21 @@ describe('layoutPanels', () => {
     expect(short.partialPanelCount).toBe(2)
   })
 
+  it('orders the row a real strip at the panels\' short ends needs', () => {
+    // 1' x 12' panels, four long and five wide, with a 12" strip left over:
+    // measured against the 12' side that strip once passed for a sliver.
+    const at = (W: number, L: number, inches: number) => layoutPanels(
+      [{ region: square(0, 0, (4 * L + inches / 12) * 10, 5 * W * 10), directionLine: X_AXIS }],
+      { panelWidthFeet: W, panelLengthFeet: L, feetPerPoint: 0.1, panelGranularity: 'full', edgeSnapFeet: 1 / 12 },
+    ).panelCount
+    expect(at(1, 12, 12)).toBe(25)
+    expect(at(2, 10, 5)).toBe(25)
+    expect(at(2, 8, 2)).toBe(25)
+    // Within the inch it is still drawing error, whichever side it is on.
+    expect(at(1, 12, 0.9)).toBe(20)
+    expect(at(2, 10, -0.9)).toBe(20)
+  })
+
   it('returns nothing for an unusable specification', () => {
     const group: PanelLayoutGroup = { region: square(0, 0, 20, 10), directionLine: X_AXIS }
     const result = layoutPanels([group], {
@@ -535,5 +550,29 @@ describe('automaticPanelGridOrigin per area', () => {
     ]]
     expect(automaticPanelGridOrigin(aligned, line, 24, 48, true))
       .toEqual(automaticPanelGridOrigin(aligned, line, 24, 48))
+  })
+
+  it('starts at the area\'s own edge however the area is turned', () => {
+    // 40' x 20' of 2' x 4' panels is 100 panels at every angle.
+    for (const degrees of [0, 15, 30, 45, 60, 90, 120, 135, 180, 200, 270, 330]) {
+      const a = (degrees * Math.PI) / 180
+      const turn = (x: number, y: number) => ({ x: 1000 + x * Math.cos(a) - y * Math.sin(a), y: 700 + x * Math.sin(a) + y * Math.cos(a) })
+      const turned = [[turn(0, 0), turn(400, 0), turn(400, 200), turn(0, 200)]]
+      const laid = layoutPanels(
+        [{ region: turned, directionLine: { a: { x: 0, y: 0 }, b: { x: Math.cos(a), y: Math.sin(a) } } }],
+        { panelWidthFeet: 2, panelLengthFeet: 4, feetPerPoint: 0.1, panelGranularity: 'full', perAreaOrigin: true, edgeSnapFeet: 1 / 12 },
+      )
+      expect([degrees, laid.panelCount, laid.fullPanelCount]).toEqual([degrees, 100, 100])
+    }
+  })
+
+  it('keeps the corner an area square to the page always had', () => {
+    for (const b of [{ x: 40, y: 0 }, { x: 0, y: 40 }, { x: -40, y: 0 }, { x: 0, y: -40 }]) {
+      const o = automaticPanelGridOrigin(region, { a: { x: 0, y: 0 }, b }, 24, 48, true)
+      const phase = (v: number, step: number) => Math.abs(v / step - Math.round(v / step))
+      const [sx, sy] = b.x !== 0 ? [48, 24] : [24, 48]
+      expect(phase(o.x - 137, sx)).toBeLessThan(1e-9)
+      expect(phase(o.y - 211, sy)).toBeLessThan(1e-9)
+    }
   })
 })

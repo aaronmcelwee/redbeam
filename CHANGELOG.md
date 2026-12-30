@@ -4,6 +4,13 @@ Releases are Windows installers for x64 and ARM64, published at
 https://github.com/testusercar/redbeam/releases, with a portable zip for each.
 All are unsigned; SmartScreen will ask once.
 
+## 0.3.197 — 2026-12-30
+
+### Counts
+
+- **Long panels get every cut row they need.** A strip left over at the short end of a long panel could be taken for a drawing error and left out of the order: up to 5" on a 2' x 10' panel, and up to 12" on a 1' x 12' panel. Now only strips under 1" are ignored, on every side. Panels, baffle cassettes and custom pattern tiles all follow this, so counts can go up where such a strip was missed.
+- **Angled areas start on a whole panel.** With "Lay each area out on its own" on, an area turned on the sheet started partway through a panel and cut a row on both sides. It now starts at its own edge at any angle, so counts there usually go down. Areas square to the sheet count as before.
+
 ## 0.3.196 — 2026-12-29
 
 ### Markups

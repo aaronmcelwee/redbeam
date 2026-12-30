@@ -191,8 +191,6 @@ export interface ResolvedTile {
   name: string
   points: Point[]
   area: number
-  /** Feet: the longest side, the edge a sliver strip runs along. */
-  span: number
 }
 
 export interface ResolvedMember { along: number; across: number; length: number }
@@ -377,7 +375,7 @@ export function checkPatternRecipe(raw: unknown): RecipeCheck {
           if (pts.length < 3) { errors.push(`${tw}: needs three corners or more`); return }
           if (!isConvex(pts)) { errors.push(`${tw}: is not convex. Split it into convex tiles with the same name (an L is two rectangles)`); return }
           const area = Math.abs(signedPolygonArea(pts))
-          tiles.push({ name: typeof t['name'] === 'string' && t['name'].trim() !== '' ? t['name'].trim() : layerName, points: pts, area, span: Math.max(...pts.map((p, k) => { const q = pts[(k + 1) % pts.length]!; return Math.hypot(q.x - p.x, q.y - p.y) })) })
+          tiles.push({ name: typeof t['name'] === 'string' && t['name'].trim() !== '' ? t['name'].trim() : layerName, points: pts, area })
         })
         if (m.along > 0 && m.across > 0 && tiles.length > 0) {
           const covered = tiles.reduce((s, t) => s + t.area, 0)

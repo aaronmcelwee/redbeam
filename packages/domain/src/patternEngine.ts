@@ -24,7 +24,7 @@
  * them: clips where a rail crosses a panel joint.
  */
 
-import { pointInPolygon, regionArea, signedPolygonArea, trimEdgeLengths, trimPiecesForEdges, type Point, type Region } from './geometry.js'
+import { pointInPolygon, regionArea, signedPolygonArea, trimEdgeLengths, trimPiecesForEdges, widestSpan, type Point, type Region } from './geometry.js'
 import { orderStockPieceCount, roundUpQuantity } from './panels.js'
 import { allowedPieceFractions, leftNormal, roundStockFractionToAllowed } from './pieces.js'
 import { DEFAULT_EDGE_SNAP_FEET, slugOf, type ResolvedHardware, type ResolvedLayer, type ResolvedModule, type ResolvedRecipe, type ResolvedRunMaterial } from './patternRecipe.js'
@@ -384,13 +384,13 @@ export function layoutPattern(
             /*
              * Edge snap (NOIC CL115, 2026-11-26): an area drawn N modules
              * wide counted six "cut" slivers, and one a hair smaller cut its
-             * whole last row. A strip `snap` wide along the tile's longest
-             * side is the most a drawing error can add, so a piece no bigger
-             * is a sliver; and a tile that is in the area once every side
+             * whole last row. A strip `snap` wide along its own length is
+             * the most a drawing error can add, so a piece no bigger is a
+             * sliver; and a tile that is in the area once every side
              * moves in by `snap` is short of it only by drawing error, so it
              * is whole.
              */
-            if (fraction < 0.001 || clipped.area <= snap * tile.span) continue
+            if (fraction < 0.001 || clipped.area <= snap * widestSpan(clipped.rings)) continue
             touched = true
             let full = fraction > 0.999
             if (!full && snap > 0) {
