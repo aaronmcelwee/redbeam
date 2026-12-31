@@ -57,7 +57,7 @@
  * makes the clip a four-plane Sutherland-Hodgman rather than a general one.
  */
 
-import { signedPolygonArea, pointInPolygon, type Point, type Region } from './geometry.js'
+import { signedPolygonArea, pointInPolygon, widestSpan, type Point, type Region } from './geometry.js'
 import { toPagePoints, type PageSize, type Segment, type NormalizedDirection } from './pattern.js'
 
 // ---------------------------------------------------------------------------
@@ -401,7 +401,7 @@ export function automaticPanelGridOrigin(
     return directionLine.a
   }
   const { direction, normal } = axes
-  const seed = perArea ? { x: bounds.min.x, y: bounds.min.y } : directionLine.a
+  const seed = perArea ? ownCorner(region, direction, normal) : directionLine.a
   const corners: Point[] = [
     { x: bounds.min.x, y: bounds.min.y },
     { x: bounds.max.x, y: bounds.min.y },
@@ -423,6 +423,31 @@ export function automaticPanelGridOrigin(
     x: seed.x + direction.x * along + normal.x * offset,
     y: seed.y + direction.y * along + normal.y * offset,
   }
+}
+
+/**
+ * The area's own first corner, measured along the PANELS and not the page.
+ *
+ * The page's bounding box is only the area's corner when the panels run square
+ * to the page. On an angled area its corner lies outside the area, so the grid
+ * started partway through a panel and cut a row on both sides. "First" stays
+ * the page's left/top whichever way the direction was drawn, so an area square
+ * to the page keeps the corner it always had.
+ */
+function ownCorner(region: Region, direction: Point, normal: Point): Point {
+  const forward = (v: Point): Point =>
+    v.x > 1e-9 || (Math.abs(v.x) <= 1e-9 && v.y > 0) ? v : { x: -v.x, y: -v.y }
+  const u = forward(direction)
+  const n = forward(normal)
+  let along = Infinity
+  let across = Infinity
+  for (const ring of region) {
+    for (const p of ring) {
+      along = Math.min(along, dot(p, u))
+      across = Math.min(across, dot(p, n))
+    }
+  }
+  return { x: u.x * along + n.x * across, y: u.y * along + n.y * across }
 }
 
 /**
@@ -1070,8 +1095,11 @@ export function buildPanelCells(
       clippedArea = Math.max(0, clippedArea)
       if (clippedArea <= minUsefulArea) continue
       const snap = edgeSnapPoints > 0 ? edgeSnapPoints : 0
-      // A strip no wider than the snap along the panel's long side: a sliver.
-      if (snap > 0 && clippedArea <= snap * Math.max(panelLengthPoints, panelWidthPoints)) continue
+      // A strip no wider than the snap along its OWN length: a sliver. Measured
+      // against the panel's long side, a 12" strip at the short end of a
+      // 1' x 12' panel passed for one and its row was never ordered.
+      if (snap > 0 && clippedArea <= snap * Math.hypot(panelLengthPoints, panelWidthPoints)
+        && clippedArea <= snap * widestSpan(clippedRings.map((ring) => ring.map((q) => ({ x: q.along, y: q.offset }))))) continue
 
       let selection = panelStockSelectionForCell({
         frame, clippedRings, clippedSigns, clippedArea, fullPanelArea,

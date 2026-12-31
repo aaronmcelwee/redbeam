@@ -290,3 +290,15 @@ export function nearestEdge(
   }
   return best < 0 ? null : { index: best, distance: bestD }
 }
+
+/** The farthest apart any two corners are: a strip's length, however it is turned. */
+export function widestSpan(rings: readonly (readonly Point[])[]): number {
+  const pts = rings.flat()
+  let widest = 0
+  for (let i = 0; i < pts.length; i++) {
+    for (let j = i + 1; j < pts.length; j++) {
+      widest = Math.max(widest, Math.hypot(pts[i]!.x - pts[j]!.x, pts[i]!.y - pts[j]!.y))
+    }
+  }
+  return widest
+}

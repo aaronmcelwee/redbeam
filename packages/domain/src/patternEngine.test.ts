@@ -88,6 +88,17 @@ describe('custom pattern: edge snap (NOIC CL115)', () => {
     expect(q(r, 'tiles.tile.cut')).toBe(9)
   })
 
+  it('counts a real strip at the short end of a long tile', () => {
+    const long: PatternRecipe = {
+      version: 1, name: 'Long', status: 'draft', units: 'ft',
+      layers: [{ id: 'tiles', kind: 'tiles', module: { along: 10, across: 1 }, tiles: [{ points: [[0, 0], [10, 0], [10, 1], [0, 1]] }] }],
+    }
+    const cut = (feet: number) => (calculatePieces(pattern(long), [square(feet)], cal, opts).shapes ?? []).filter((x) => x.cut).length
+    // 6" past the 10' tile on each of ten rows, then the half row above: 10 + 2.
+    expect(cut(10.5)).toBe(12)
+    expect(cut(10 + 0.5 / 12)).toBe(0)
+  })
+
   it('edgeSnap 0 turns it off, and a bigger one widens it', () => {
     const off = calculatePieces(pattern({ ...squareTiles(), edgeSnap: 0 }), [square(10 + 0.5 / 12)], cal, opts)
     expect(q(off, 'tiles.tile.cut')).toBe(10)
